@@ -10,6 +10,7 @@
   <main class="game-container">
     <header class="hud">
       <div class="hud-item">Score: <span id="score">0</span></div>
+      <div class="hud-item">Stance: <span id="stance">Idle</span></div>
       <div class="hud-item">FPS: <span id="fps">0</span></div>
       <div class="hud-actions">
         <div class="hud-item status" id="status">Menu</div>
@@ -87,12 +88,13 @@
         <div class="panel-card">
           <h2>How to Play</h2>
           <ul class="instructions-list">
-            <li><span class="key-group"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span> or <span class="key-group"><kbd>Arrows</kbd></span> — Move your ship</li>
-            <li><span class="key-group"><kbd>P</kbd></span> or <span class="key-group"><kbd>Space</kbd></span> — Pause / Resume</li>
-            <li><span class="key-group"><kbd>R</kbd></span> — Reset position &amp; score</li>
-            <li><span class="key-group"><kbd>Esc</kbd></span> — Return to Main Menu</li>
+            <li><span class="key-group"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span> or <span class="key-group"><kbd>Arrows</kbd></span> — Move around the ring</li>
+            <li><span class="key-group"><kbd>J</kbd></span> or <span class="key-group"><kbd>Click</kbd></span> — Jab / Cross combo</li>
+            <li><span class="key-group"><kbd>L</kbd></span> — Heavy Hook punch</li>
+            <li><span class="key-group"><kbd>K</kbd></span> or <span class="key-group"><kbd>Shift</kbd></span> — Hold to Block</li>
+            <li><span class="key-group"><kbd>P</kbd></span> / <span class="key-group"><kbd>Space</kbd></span> — Pause &nbsp;|&nbsp; <span class="key-group"><kbd>Esc</kbd></span> — Main Menu</li>
           </ul>
-          <p class="panel-note">Move inside the ropes and soak in the championship lights. Fighter actions and opponents are ready to build next!</p>
+          <p class="panel-note">Test out idle footwork, peek-a-boo blocking, and jab/cross/hook punch combos inside the ropes!</p>
           <button id="howToPlayBackBtn" class="menu-btn btn-primary btn-compact" type="button">Back to Menu</button>
         </div>
       </section>
@@ -142,7 +144,7 @@
     </div>
 
     <footer class="controls-hint">
-      Move: <kbd>WASD</kbd> / <kbd>Arrow Keys</kbd> &nbsp;|&nbsp; Pause: <kbd>P</kbd> / <kbd>Space</kbd> &nbsp;|&nbsp; Reset: <kbd>R</kbd> &nbsp;|&nbsp; Menu: <kbd>Esc</kbd>
+      Move: <kbd>WASD</kbd>/<kbd>Arrows</kbd> &nbsp;|&nbsp; Jab: <kbd>J</kbd>/<kbd>Click</kbd> &nbsp;|&nbsp; Hook: <kbd>L</kbd> &nbsp;|&nbsp; Block: <kbd>K</kbd>/<kbd>Shift</kbd> &nbsp;|&nbsp; Pause: <kbd>P</kbd>/<kbd>Space</kbd>
     </footer>
   </main>
 

@@ -32,6 +32,7 @@
   const canvas = document.getElementById("gameCanvas");
   const ctx = canvas.getContext("2d");
   const scoreEl = document.getElementById("score");
+  const stanceEl = document.getElementById("stance");
   const fpsEl = document.getElementById("fps");
   const statusEl = document.getElementById("status");
 
@@ -105,6 +106,44 @@
 
   function playClickSound() {
     playTone(540, 0.06, "triangle", 0.12);
+  }
+
+  function playWhooshSound(heavy = false) {
+    if (!settings.soundEnabled || settings.volume <= 0) return;
+    const context = ensureAudioContext();
+    if (!context) return;
+
+    const now = context.currentTime;
+    const duration = heavy ? 0.17 : 0.1;
+    const bufferSize = Math.floor(context.sampleRate * duration);
+    const buffer = context.createBuffer(1, bufferSize, context.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i += 1) {
+      data[i] = (Math.random() * 2 - 1) * (1 - i / bufferSize);
+    }
+
+    const noise = context.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = context.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.frequency.setValueAtTime(heavy ? 360 : 720, now);
+    filter.frequency.exponentialRampToValueAtTime(heavy ? 120 : 260, now + duration);
+    filter.Q.value = 1.6;
+
+    const gain = context.createGain();
+    const vol = (settings.volume / 100) * (heavy ? 0.24 : 0.16);
+    gain.gain.setValueAtTime(vol, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(context.destination);
+    noise.start(now);
+  }
+
+  function playBlockSound() {
+    playTone(170, 0.07, "sine", 0.14);
   }
 
   // Classic boxing ring bell chime on game start
@@ -298,6 +337,12 @@
   };
 
   // Player boxer positioned in normalized ring coordinates (u, v in [0, 1])
+  const PUNCH_DURATIONS = {
+    jab: 0.28,
+    cross: 0.36,
+    hook: 0.42,
+  };
+
   const player = {
     u: 0.5,
     v: 0.58,
@@ -305,7 +350,59 @@
     facing: 1,
     bobPhase: 0,
     moving: false,
+    blocking: false,
+    action: "idle", // "idle" | "walk" | "block" | "jab" | "cross" | "hook"
+    actionTimer: 0,
+    actionDuration: 0,
+    comboNext: "jab",
+    comboWindow: 0,
+    queuedPunch: null,
   };
+
+  function isPunching() {
+    return player.action === "jab" || player.action === "cross" || player.action === "hook";
+  }
+
+  function triggerPunch(requestedType) {
+    if (state.mode !== "playing") return;
+
+    let type = requestedType;
+    if (type === "combo") {
+      type = player.comboWindow > 0 ? player.comboNext : "jab";
+    }
+
+    // Queue next punch smoothly if already near the end of current punch
+    if (isPunching()) {
+      const progress = player.actionTimer / player.actionDuration;
+      if (progress > 0.45) {
+        player.queuedPunch = type;
+      }
+      return;
+    }
+
+    player.blocking = false;
+    player.action = type;
+    player.actionTimer = 0;
+    player.actionDuration = PUNCH_DURATIONS[type];
+    player.comboWindow = 0.65;
+    player.comboNext = type === "jab" ? "cross" : "jab";
+
+    playWhooshSound(type !== "jab");
+    updateStanceHud();
+  }
+
+  function updateStanceHud() {
+    if (!stanceEl) return;
+    const labels = {
+      idle: "Idle",
+      walk: "Footwork",
+      block: "Blocking",
+      jab: "Jab!",
+      cross: "Cross!",
+      hook: "Hook!",
+    };
+    stanceEl.textContent = labels[player.action] || "Idle";
+  }
 
   function setupCanvas() {
     const dpr = Math.max(1, window.devicePixelRatio || 1);
@@ -335,6 +432,15 @@
     player.u = 0.5;
     player.v = 0.58;
     player.facing = 1;
+    player.moving = false;
+    player.blocking = false;
+    player.action = "idle";
+    player.actionTimer = 0;
+    player.actionDuration = 0;
+    player.comboNext = "jab";
+    player.comboWindow = 0;
+    player.queuedPunch = null;
+    updateStanceHud();
   }
 
   function resetGame() {
@@ -391,6 +497,7 @@
   function updateHud() {
     scoreEl.textContent = String(state.score);
     fpsEl.textContent = String(state.fps);
+    updateStanceHud();
     const labels = {
       menu: "Arena",
       howtoplay: "Help",
@@ -437,6 +544,20 @@
     }
 
     if (isPlaying) {
+      if ((key === "j" || key === "z") && !event.repeat) {
+        triggerPunch("combo");
+        return;
+      }
+
+      if ((key === "l" || key === "c") && !event.repeat) {
+        triggerPunch("hook");
+        return;
+      }
+
+      if ((key === "k" || key === "shift" || key === "x") && !event.repeat && !player.blocking && !isPunching()) {
+        playBlockSound();
+      }
+
       keys.add(key);
     }
   }
@@ -495,25 +616,61 @@
     if (keys.has("arrowup") || keys.has("w")) moveY -= 1;
     if (keys.has("arrowdown") || keys.has("s")) moveY += 1;
 
+    const wantsBlock = keys.has("k") || keys.has("shift") || keys.has("x");
+    const prevAction = player.action;
+
+    if (player.comboWindow > 0) {
+      player.comboWindow = Math.max(0, player.comboWindow - dt);
+    }
+
+    // Advance active punch animation
+    if (isPunching()) {
+      player.actionTimer += dt;
+      if (player.actionTimer >= player.actionDuration) {
+        const queued = player.queuedPunch;
+        player.queuedPunch = null;
+        player.action = wantsBlock ? "block" : "idle";
+        player.actionTimer = 0;
+        player.actionDuration = 0;
+        if (queued) {
+          triggerPunch(queued);
+        }
+      }
+    } else {
+      player.blocking = wantsBlock;
+      player.action = wantsBlock ? "block" : moveX !== 0 || moveY !== 0 ? "walk" : "idle";
+    }
+
     player.moving = moveX !== 0 || moveY !== 0;
+
+    // Slight slowdown while punching or holding high guard
+    let speedFactor = 1;
+    if (player.action === "block") speedFactor = 0.45;
+    if (isPunching()) speedFactor = 0.25;
 
     if (player.moving) {
       const len = Math.hypot(moveX, moveY);
       moveX /= len;
       moveY /= len;
 
-      if (moveX !== 0) player.facing = moveX > 0 ? 1 : -1;
+      if (moveX !== 0 && !isPunching()) {
+        player.facing = moveX > 0 ? 1 : -1;
+      }
 
-      player.u += moveX * player.speed * dt;
-      player.v += moveY * player.speed * 1.15 * dt;
-      player.bobPhase += dt * 13;
+      player.u += moveX * player.speed * speedFactor * dt;
+      player.v += moveY * player.speed * 1.15 * speedFactor * dt;
+      player.bobPhase += dt * (player.blocking ? 6 : 12.5);
     } else {
-      player.bobPhase += dt * 3.5;
+      player.bobPhase += dt * 4.2;
     }
 
     // Clamp cleanly inside the ropes
     player.u = Math.max(0.08, Math.min(0.92, player.u));
     player.v = Math.max(0.1, Math.min(0.9, player.v));
+
+    if (prevAction !== player.action) {
+      updateStanceHud();
+    }
   }
 
   function update(dt) {
@@ -1069,92 +1226,437 @@
     });
   }
 
+  // Punch extension curve: crisp wind-up, explosive snap, brief hold, smooth recovery
+  function getPunchExtension(progress) {
+    if (progress < 0.16) {
+      // Quick coil/wind-up back
+      return -0.22 * (progress / 0.16);
+    }
+    if (progress < 0.36) {
+      // Fast snap forward (ease-out)
+      const t = (progress - 0.16) / 0.2;
+      const eased = 1 - Math.pow(1 - t, 3);
+      return -0.22 + 1.22 * eased;
+    }
+    if (progress < 0.54) {
+      // Brief extension hold for punch readability
+      return 1.0;
+    }
+    // Smooth recoil back to guard
+    const t = (progress - 0.54) / 0.46;
+    const eased = 1 - Math.pow(1 - t, 2);
+    return 1.0 - eased;
+  }
+
+  function drawArm(shoulderX, shoulderY, elbowX, elbowY, handX, handY, skinColor, tapeColor) {
+    // Upper arm
+    ctx.strokeStyle = skinColor;
+    ctx.lineWidth = 7.5;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    ctx.moveTo(shoulderX, shoulderY);
+    ctx.lineTo(elbowX, elbowY);
+    ctx.stroke();
+
+    // Forearm
+    ctx.lineWidth = 6.5;
+    ctx.beginPath();
+    ctx.moveTo(elbowX, elbowY);
+    ctx.lineTo(handX, handY);
+    ctx.stroke();
+
+    // Hand wrap / wrist tape near glove
+    const dx = handX - elbowX;
+    const dy = handY - elbowY;
+    const dist = Math.hypot(dx, dy) || 1;
+    const wx = handX - (dx / dist) * 6;
+    const wy = handY - (dy / dist) * 6;
+    ctx.strokeStyle = tapeColor;
+    ctx.lineWidth = 6.8;
+    ctx.beginPath();
+    ctx.moveTo(wx, wy);
+    ctx.lineTo(handX, handY);
+    ctx.stroke();
+  }
+
+  function drawBoxingGlove(x, y, radius, angle, mainColor, shadeColor, isExtended = false) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+
+    // Wrist cuff
+    ctx.fillStyle = "#f8fafc";
+    ctx.fillRect(-radius * 1.15, -radius * 0.56, radius * 0.65, radius * 1.12);
+    ctx.fillStyle = "#fbbf24";
+    ctx.fillRect(-radius * 1.15, -radius * 0.56, 2.5, radius * 1.12);
+
+    // Glove main body
+    ctx.fillStyle = mainColor;
+    ctx.beginPath();
+    ctx.ellipse(radius * 0.1, 0, radius * 1.08, radius * 0.88, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Lower shading contour
+    ctx.fillStyle = shadeColor;
+    ctx.beginPath();
+    ctx.ellipse(radius * 0.08, radius * 0.28, radius * 0.88, radius * 0.44, 0, 0, Math.PI);
+    ctx.fill();
+
+    // Thumb ridge
+    ctx.fillStyle = shadeColor;
+    ctx.beginPath();
+    ctx.ellipse(-radius * 0.18, radius * 0.55, radius * 0.42, radius * 0.28, -0.3, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Leather shine highlight
+    ctx.fillStyle = isExtended ? "rgba(255, 255, 255, 0.45)" : "rgba(255, 255, 255, 0.28)";
+    ctx.beginPath();
+    ctx.ellipse(radius * 0.18, -radius * 0.34, radius * 0.52, radius * 0.22, -0.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawPunchTrail(startX, startY, endX, endY, isHeavy, intensity) {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, intensity);
+
+    if (isHeavy) {
+      // Sweeping golden-crimson hook/cross arc
+      const ctrlX = (startX + endX) * 0.5 + 8;
+      const ctrlY = Math.min(startY, endY) - 18;
+      ctx.strokeStyle = "#fde047";
+      ctx.lineWidth = 7;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(startX, startY);
+      ctx.quadraticCurveTo(ctrlX, ctrlY, endX, endY);
+      ctx.stroke();
+
+      ctx.strokeStyle = "rgba(239, 68, 68, 0.7)";
+      ctx.lineWidth = 12;
+      ctx.globalAlpha = intensity * 0.35;
+      ctx.stroke();
+    } else {
+      // Crisp straight jab speed lines
+      const grad = ctx.createLinearGradient(startX, startY, endX, endY);
+      grad.addColorStop(0, "rgba(255, 255, 255, 0)");
+      grad.addColorStop(1, "rgba(254, 249, 195, 0.85)");
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = 5;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(startX, startY);
+      ctx.lineTo(endX, endY);
+      ctx.stroke();
+
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(startX + 2, startY - 6);
+      ctx.lineTo(endX - 2, endY - 6);
+      ctx.moveTo(startX + 2, startY + 6);
+      ctx.lineTo(endX - 2, endY + 6);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
   function drawPlayerBoxer() {
     const pos = ringToScreen(player.u, player.v);
-    const depthScale = 0.8 + player.v * 0.32;
-    const bounce = Math.abs(Math.sin(player.bobPhase)) * (player.moving ? 4.5 : 1.8) * depthScale;
+    const depthScale = 0.88 + player.v * 0.34;
+    const phase = player.bobPhase;
+    const progress = isPunching() && player.actionDuration > 0
+      ? Math.min(1, player.actionTimer / player.actionDuration)
+      : 0;
+    const ext = isPunching() ? getPunchExtension(progress) : 0;
+
+    // Pose variables driven by state: idle, walk, block, jab, cross, hook
+    let bodyBounce = Math.abs(Math.sin(phase)) * 3.2;
+    let bodyCrouch = 0;
+    let torsoLean = Math.sin(phase * 0.5) * 0.04;
+    let headBobX = Math.sin(phase * 0.5) * 1.4;
+    let headBobY = Math.sin(phase) * 0.9;
+    let stride = 0;
+    let shiftX = 0;
+
+    // Rear arm (left arm in facing space) & lead arm (right arm in facing space)
+    let rearShoulder = { x: -11, y: -56 };
+    let rearElbow = { x: -6, y: -40 + Math.sin(phase) * 1.8 };
+    let rearHand = { x: 8, y: -56 + Math.sin(phase + 0.5) * 2.2 };
+    let rearAngle = -0.35;
+    let rearGloveScale = 1;
+
+    let leadShoulder = { x: 11, y: -56 };
+    let leadElbow = { x: 14, y: -41 + Math.cos(phase) * 1.8 };
+    let leadHand = { x: 20, y: -59 + Math.cos(phase + 0.5) * 2.2 };
+    let leadAngle = -0.2;
+    let leadGloveScale = 1;
+
+    if (player.action === "walk") {
+      bodyBounce = Math.abs(Math.sin(phase)) * 5;
+      torsoLean = 0.1;
+      stride = Math.sin(phase) * 7.5;
+    } else if (player.action === "block") {
+      bodyBounce = Math.abs(Math.sin(phase)) * 1.1;
+      bodyCrouch = 7;
+      torsoLean = 0.14;
+      headBobX = -1.5;
+      headBobY = 4;
+
+      // Peek-a-boo tight high guard shielding chin & face
+      rearElbow = { x: 4, y: -42 };
+      rearHand = { x: 7, y: -62 };
+      rearAngle = -1.2;
+      leadElbow = { x: 14, y: -43 };
+      leadHand = { x: 15, y: -63 };
+      leadAngle = -1.1;
+      rearGloveScale = 1.08;
+      leadGloveScale = 1.08;
+    } else if (player.action === "jab") {
+      bodyBounce = 1;
+      torsoLean = 0.08 + ext * 0.14;
+      shiftX = ext * 8;
+      headBobX = -ext * 2;
+      stride = ext * 4;
+
+      // Rear hand stays pinned to chin defensively
+      rearElbow = { x: -3, y: -42 };
+      rearHand = { x: 5, y: -59 };
+      rearAngle = -0.8;
+
+      // Lead hand snaps straight out fast
+      leadShoulder = { x: 11 + ext * 4, y: -56 };
+      leadElbow = { x: 15 + ext * 21, y: -47 - ext * 9 };
+      leadHand = { x: 20 + ext * 44, y: -58 - ext * 2 };
+      leadAngle = 0.02;
+      leadGloveScale = 1 + Math.max(0, ext) * 0.16;
+    } else if (player.action === "cross") {
+      bodyBounce = 0.5;
+      bodyCrouch = Math.max(0, ext) * 3;
+      torsoLean = 0.06 + ext * 0.24;
+      shiftX = ext * 11;
+      headBobX = ext * 3;
+      stride = ext * 7;
+
+      // Lead hand pulls back tight to guard chest/chin
+      leadElbow = { x: 6, y: -41 };
+      leadHand = { x: 8, y: -56 };
+      leadAngle = -0.9;
+
+      // Rear power hand drives straight through
+      rearShoulder = { x: -10 + ext * 14, y: -56 };
+      rearElbow = { x: -2 + ext * 34, y: -45 - ext * 11 };
+      rearHand = { x: 10 + ext * 54, y: -58 - ext * 1 };
+      rearAngle = 0.04;
+      rearGloveScale = 1 + Math.max(0, ext) * 0.24;
+    } else if (player.action === "hook") {
+      bodyBounce = 0.5;
+      bodyCrouch = 2 + Math.max(0, ext) * 4;
+      torsoLean = 0.1 + ext * 0.22;
+      shiftX = ext * 9;
+      headBobX = ext * 2.5;
+      stride = ext * 6;
+
+      // Lead hand guards chin
+      leadElbow = { x: 8, y: -41 };
+      leadHand = { x: 6, y: -57 };
+      leadAngle = -1.0;
+
+      // Wide sweeping right/rear hook arc
+      const arcLift = Math.sin(Math.max(0, progress - 0.12) * Math.PI * 1.15) * 14;
+      rearShoulder = { x: -10 + ext * 12, y: -56 };
+      rearElbow = { x: -8 + ext * 28, y: -48 - arcLift * 0.9 };
+      rearHand = { x: 6 + ext * 44, y: -62 - arcLift * 0.35 };
+      rearAngle = -0.3 + ext * 0.4;
+      rearGloveScale = 1 + Math.max(0, ext) * 0.28;
+    }
 
     ctx.save();
     ctx.translate(pos.x, pos.y);
 
-    // Grounded contact shadow on canvas mat
-    ctx.fillStyle = "rgba(15, 23, 42, 0.36)";
+    // Contact shadow on ring canvas (scales slightly when bouncing)
+    const shadowWidth = (22 + Math.max(0, ext) * 8) * depthScale;
+    ctx.fillStyle = "rgba(15, 23, 42, 0.38)";
     ctx.beginPath();
-    ctx.ellipse(0, 2, 18 * depthScale, 7 * depthScale, 0, 0, Math.PI * 2);
+    ctx.ellipse(shiftX * 0.45 * depthScale, 3, shadowWidth, 7.5 * depthScale, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.translate(0, -bounce);
-    ctx.scale(player.facing * depthScale, depthScale);
+    // Subtle glowing footwork ring under player for crisp figure-ground readability
+    if (player.action === "block") {
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.55)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(0, 3, 25 * depthScale, 9 * depthScale, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
 
-    // Legs & boxing boots
-    const stride = player.moving ? Math.sin(player.bobPhase) * 6 : 0;
-    ctx.strokeStyle = "#1e293b";
-    ctx.lineWidth = 6;
+    ctx.scale(player.facing * depthScale, depthScale);
+    ctx.translate(shiftX, -bodyBounce + bodyCrouch);
+
+    const skinMain = "#d89a66";
+    const skinShade = "#b97947";
+    const gloveMain = "#dc2626";
+    const gloveShade = "#881337";
+
+    // Draw back leg & boot
+    ctx.strokeStyle = skinShade;
+    ctx.lineWidth = 8.5;
     ctx.lineCap = "round";
     ctx.beginPath();
-    ctx.moveTo(-6, -24);
-    ctx.lineTo(-9 - stride * 0.6, -2);
-    ctx.moveTo(6, -24);
-    ctx.lineTo(10 + stride * 0.6, -2);
+    ctx.moveTo(-7, -28);
+    ctx.lineTo(-10 - stride * 0.55, -14 + bodyCrouch * 0.2);
+    ctx.lineTo(-14 - stride * 0.8, -3);
     ctx.stroke();
 
-    // Boots
+    // Back boot (high-top leather)
+    ctx.fillStyle = "#991b1b";
+    ctx.beginPath();
+    ctx.roundRect(-19 - stride * 0.8, -11, 10, 9, 2.5);
+    ctx.fill();
     ctx.fillStyle = "#dc2626";
     ctx.beginPath();
-    ctx.ellipse(-9 - stride * 0.6, 0, 6, 3.5, 0, 0, Math.PI * 2);
-    ctx.ellipse(11 + stride * 0.6, 0, 6.5, 3.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(-12 - stride * 0.8, -1, 8.5, 4, 0, 0, Math.PI * 2);
     ctx.fill();
+    ctx.fillStyle = "#f8fafc";
+    ctx.fillRect(-19 - stride * 0.8, 1.5, 14, 2);
 
-    // Championship trunks (red & gold trim)
-    ctx.fillStyle = "#b91c1c";
+    // Draw front leg & boot
+    ctx.strokeStyle = skinMain;
+    ctx.lineWidth = 9;
     ctx.beginPath();
-    ctx.roundRect(-11, -34, 22, 14, 3);
-    ctx.fill();
-    ctx.fillStyle = "#fbbf24";
-    ctx.fillRect(-11, -34, 22, 3.5);
-
-    // Athletic torso
-    ctx.fillStyle = "#d99b66";
-    ctx.beginPath();
-    ctx.roundRect(-12, -55, 24, 22, 6);
-    ctx.fill();
-
-    // Head
-    ctx.fillStyle = "#e0ac78";
-    ctx.beginPath();
-    ctx.arc(0, -64, 8.5, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Hair silhouette
-    ctx.fillStyle = "#111827";
-    ctx.beginPath();
-    ctx.arc(-1, -67, 8, Math.PI * 0.95, Math.PI * 2.05);
-    ctx.fill();
-
-    // Guard arms & boxing gloves
-    ctx.strokeStyle = "#d99b66";
-    ctx.lineWidth = 5;
-    ctx.beginPath();
-    ctx.moveTo(-9, -49);
-    ctx.lineTo(3, -44);
-    ctx.lineTo(8, -56);
-    ctx.moveTo(9, -49);
-    ctx.lineTo(15, -45);
-    ctx.lineTo(18, -58);
+    ctx.moveTo(7, -28);
+    ctx.lineTo(12 + stride * 0.55, -14 + bodyCrouch * 0.2);
+    ctx.lineTo(13 + stride * 0.75, -3);
     ctx.stroke();
 
+    ctx.fillStyle = "#b91c1c";
+    ctx.beginPath();
+    ctx.roundRect(8 + stride * 0.75, -11, 10, 9, 2.5);
+    ctx.fill();
     ctx.fillStyle = "#ef4444";
     ctx.beginPath();
-    ctx.arc(9, -58, 6.5, 0, Math.PI * 2);
-    ctx.arc(19, -59, 6.5, 0, Math.PI * 2);
+    ctx.ellipse(15 + stride * 0.75, -1, 9, 4.2, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = "rgba(255,255,255,0.28)";
+    ctx.fillStyle = "#f8fafc";
+    ctx.fillRect(7 + stride * 0.75, 1.5, 15, 2);
+
+    // Rotate upper body for torso lean & punch torque
+    ctx.save();
+    ctx.translate(0, -30);
+    ctx.rotate(torsoLean);
+    ctx.translate(0, 30);
+
+    // Rear arm drawn behind torso during idle/walk/jab
+    if (player.action !== "cross" && player.action !== "hook" && player.action !== "block") {
+      drawArm(rearShoulder.x, rearShoulder.y, rearElbow.x, rearElbow.y, rearHand.x, rearHand.y, skinShade, "#e2e8f0");
+      drawBoxingGlove(rearHand.x, rearHand.y, 7.6 * rearGloveScale, rearAngle, "#b91c1c", "#7f1d1d", false);
+    }
+
+    // Championship boxing trunks
+    ctx.fillStyle = "#991b1b";
     ctx.beginPath();
-    ctx.arc(7, -60, 2.2, 0, Math.PI * 2);
-    ctx.arc(17, -61, 2.2, 0, Math.PI * 2);
+    ctx.roundRect(-14, -38, 28, 17, 4);
+    ctx.fill();
+    // Gold side stripe
+    ctx.fillStyle = "#fbbf24";
+    ctx.fillRect(9, -35, 4, 14);
+    // Satin waistband
+    ctx.fillStyle = "#f59e0b";
+    ctx.fillRect(-14, -39, 28, 5);
+    ctx.fillStyle = "#fef3c7";
+    ctx.fillRect(-5, -38, 10, 3);
+
+    // Athletic V-tapered torso
+    ctx.fillStyle = skinMain;
+    ctx.beginPath();
+    ctx.moveTo(-11, -38);
+    ctx.lineTo(-15, -58);
+    ctx.quadraticCurveTo(0, -64, 15, -58);
+    ctx.lineTo(11, -38);
+    ctx.closePath();
     ctx.fill();
 
+    // Subtle muscle/core shading on torso
+    ctx.fillStyle = "rgba(120, 53, 15, 0.22)";
+    ctx.beginPath();
+    ctx.roundRect(-7, -53, 14, 12, 3);
+    ctx.fill();
+    ctx.fillStyle = "rgba(255, 237, 213, 0.22)";
+    ctx.beginPath();
+    ctx.ellipse(5, -53, 6, 3.5, 0.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Neck
+    ctx.fillStyle = skinShade;
+    ctx.fillRect(-4.5, -67, 9, 8);
+
+    // Head
+    ctx.save();
+    ctx.translate(headBobX, headBobY - 73);
+    ctx.fillStyle = "#e0ac78";
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 9.2, 10.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Sculpted hair & championship headband
+    ctx.fillStyle = "#111827";
+    ctx.beginPath();
+    ctx.arc(-1, -3.5, 9.2, Math.PI * 0.92, Math.PI * 2.08);
+    ctx.fill();
+    ctx.fillStyle = "#fbbf24";
+    ctx.fillRect(-8.8, -5.8, 17.8, 2.8);
+
+    // Focused eyes / brow
+    ctx.fillStyle = "#1e293b";
+    ctx.fillRect(2, -1.5, 4.5, 1.8);
+    ctx.fillStyle = "#0f172a";
+    ctx.beginPath();
+    ctx.arc(5, 1, 1.1, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
+
+    // Lead arm (always in front of torso)
+    drawArm(leadShoulder.x, leadShoulder.y, leadElbow.x, leadElbow.y, leadHand.x, leadHand.y, skinMain, "#f8fafc");
+    drawBoxingGlove(leadHand.x, leadHand.y, 7.8 * leadGloveScale, leadAngle, gloveMain, gloveShade, player.action === "jab" && ext > 0.5);
+
+    // Rear arm drawn in front during block, cross, and hook for dramatic overlap
+    if (player.action === "cross" || player.action === "hook" || player.action === "block") {
+      drawArm(rearShoulder.x, rearShoulder.y, rearElbow.x, rearElbow.y, rearHand.x, rearHand.y, skinMain, "#f8fafc");
+      drawBoxingGlove(rearHand.x, rearHand.y, 8 * rearGloveScale, rearAngle, gloveMain, gloveShade, ext > 0.5 && isPunching());
+    }
+
+    // Active punch speed trail during fast extension window
+    if (isPunching() && progress >= 0.16 && progress <= 0.58) {
+      const trailAlpha = 1 - Math.abs(progress - 0.34) / 0.24;
+      if (player.action === "jab") {
+        drawPunchTrail(20, -58, leadHand.x - 4, leadHand.y, false, trailAlpha);
+      } else {
+        drawPunchTrail(8, -58, rearHand.x - 4, rearHand.y, true, trailAlpha);
+      }
+    }
+
+    // Crisp defensive shimmer arc when actively blocking
+    if (player.action === "block") {
+      ctx.save();
+      ctx.strokeStyle = "rgba(125, 211, 252, 0.72)";
+      ctx.lineWidth = 3;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.arc(13, -62, 16, -Math.PI * 0.6, Math.PI * 0.42);
+      ctx.stroke();
+
+      ctx.strokeStyle = "rgba(254, 249, 195, 0.5)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(14, -62, 20, -Math.PI * 0.5, Math.PI * 0.32);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.restore(); // End torso lean
+    ctx.restore(); // End player transform
   }
 
   function drawOverheadLightRig() {
@@ -1299,6 +1801,17 @@
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("keyup", handleKeyUp);
     window.addEventListener("blur", handleBlur);
+
+    // Allow clicking on the canvas during play to throw Jab/Cross combos
+    canvas.addEventListener("mousedown", (event) => {
+      if (state.mode !== "playing") return;
+      if (event.button === 0) triggerPunch("combo");
+      if (event.button === 2) triggerPunch("hook");
+    });
+
+    canvas.addEventListener("contextmenu", (event) => {
+      if (state.mode === "playing") event.preventDefault();
+    });
 
     playBtn.addEventListener("click", startGame);
 
