@@ -41,6 +41,10 @@
   const howToPlayOverlayEl = document.getElementById("howToPlayOverlay");
   const settingsOverlayEl = document.getElementById("settingsOverlay");
   const pauseOverlayEl = document.getElementById("overlay");
+  const gameOverOverlayEl = document.getElementById("gameOverOverlay");
+  const resultBadgeEl = document.getElementById("resultBadge");
+  const resultTitleEl = document.getElementById("resultTitle");
+  const resultStatsEl = document.getElementById("resultStats");
 
   // Buttons
   const playBtn = document.getElementById("playBtn");
@@ -53,6 +57,8 @@
   const settingsBackBtn = document.getElementById("settingsBackBtn");
   const resumeBtn = document.getElementById("resumeBtn");
   const mainMenuBtn = document.getElementById("mainMenuBtn");
+  const rematchBtn = document.getElementById("rematchBtn");
+  const resultMenuBtn = document.getElementById("resultMenuBtn");
 
   // Settings controls
   const volumeSlider = document.getElementById("volumeSlider");
@@ -341,12 +347,13 @@
   const callouts = [];
   let flashTimer = 0.25;
   let screenShake = 0;
+  let damageFlash = 0;
 
   // Input tracking
   const keys = new Set();
 
   // Game state
-  // mode: "menu" | "howtoplay" | "settings" | "playing" | "paused"
+  // mode: "menu" | "howtoplay" | "settings" | "playing" | "paused" | "gameover"
   const state = {
     running: true,
     mode: "menu",
@@ -356,6 +363,23 @@
     frameCount: 0,
     fps: 0,
     time: 0,
+    winner: null,
+    perfectBlocks: 0,
+    lateBlocks: 0,
+    hitsTaken: 0,
+    countersLanded: 0,
+  };
+
+  // Health & timed blocking constants
+  const MAX_HP = 100;
+  const TIMED_BLOCK_WINDOW = 0.42; // Seconds after pressing Space where block avoids 100% damage
+  const LATE_BLOCK_CHIP_RATIO = 0.35; // Holding Space too early leaks 35% chip damage
+
+  const PUNCH_DAMAGE = {
+    jab: 9,
+    cross: 14,
+    hook: 16,
+    uppercut: 18,
   };
 
   // Distinct visual palettes for Player (Red Corner) and AI Opponent (Blue Corner)
@@ -428,6 +452,8 @@
     name: "player",
     u: 0.34,
     v: 0.58,
+    hp: MAX_HP,
+    displayHp: MAX_HP,
     speed: SPEED_PRESETS[settings.difficulty] || SPEED_PRESETS.normal,
     facing: 1,
     bobPhase: 0,
@@ -448,6 +474,8 @@
     name: "opponent",
     u: 0.68,
     v: 0.56,
+    hp: MAX_HP,
+    displayHp: MAX_HP,
     speed: (SPEED_PRESETS[settings.difficulty] || SPEED_PRESETS.normal) * 0.78,
     facing: -1,
     bobPhase: 1.7,
@@ -598,6 +626,8 @@
   function resetPlayerPosition() {
     player.u = 0.34;
     player.v = 0.58;
+    player.hp = MAX_HP;
+    player.displayHp = MAX_HP;
     player.facing = 1;
     player.moving = false;
     player.blocking = false;
@@ -612,6 +642,8 @@
 
     opponent.u = 0.68;
     opponent.v = 0.56;
+    opponent.hp = MAX_HP;
+    opponent.displayHp = MAX_HP;
     opponent.facing = -1;
     opponent.moving = false;
     opponent.blocking = false;
@@ -629,16 +661,41 @@
     opponent.counterReason = "";
     opponent.strafeDir = Math.random() < 0.5 ? 1 : -1;
 
+    state.winner = null;
+    state.perfectBlocks = 0;
+    state.lateBlocks = 0;
+    state.hitsTaken = 0;
+    state.countersLanded = 0;
+
     impactSparks.length = 0;
     callouts.length = 0;
     screenShake = 0;
+    damageFlash = 0;
     updateStanceHud();
+  }
+
+  function triggerKnockout(winner) {
+    state.winner = winner;
+    playBellSound();
+    setTimeout(playBellSound, 260);
+    setTimeout(playBellSound, 520);
+
+    if (winner === "player") {
+      resultBadgeEl.textContent = "Knockout Victory";
+      resultTitleEl.textContent = "YOU WIN!";
+    } else {
+      resultBadgeEl.textContent = "Knocked Out";
+      resultTitleEl.textContent = "DEFEAT";
+    }
+
+    resultStatsEl.textContent = `Score: ${state.score}  •  Timed Blocks: ${state.perfectBlocks}  •  Late Blocks: ${state.lateBlocks}  •  Counters: ${state.countersLanded}`;
+    setMode("gameover");
   }
 
   function resetGame() {
     state.score = 0;
     resetPlayerPosition();
-    if (state.mode === "paused") {
+    if (state.mode === "paused" || state.mode === "gameover") {
       setMode("playing");
     } else {
       updateHud();
@@ -696,6 +753,7 @@
       settings: "Settings",
       playing: "In Ring",
       paused: "Paused",
+      gameover: "KO",
     };
     statusEl.textContent = labels[state.mode] || "Arena";
   }
@@ -705,6 +763,7 @@
     howToPlayOverlayEl.classList.toggle("hidden", state.mode !== "howtoplay");
     settingsOverlayEl.classList.toggle("hidden", state.mode !== "settings");
     pauseOverlayEl.classList.toggle("hidden", state.mode !== "paused");
+    gameOverOverlayEl.classList.toggle("hidden", state.mode !== "gameover");
   }
 
   function handleKeyDown(event) {
@@ -729,7 +788,7 @@
       return;
     }
 
-    if (key === "r" && !event.repeat && (isPlaying || isPaused)) {
+    if (key === "r" && !event.repeat && (isPlaying || isPaused || state.mode === "gameover")) {
       playClickSound();
       resetGame();
       return;
@@ -819,6 +878,13 @@
     if (screenShake > 0) {
       screenShake = Math.max(0, screenShake - dt * 28);
     }
+    if (damageFlash > 0) {
+      damageFlash = Math.max(0, damageFlash - dt * 2.6);
+    }
+
+    // Smoothly catch up trailing HP damage bar
+    player.displayHp += (player.hp - player.displayHp) * Math.min(1, dt * 6);
+    opponent.displayHp += (opponent.hp - opponent.displayHp) * Math.min(1, dt * 6);
   }
 
   function applyHitCheck(attacker, defender) {
@@ -834,45 +900,80 @@
     if (inFront && Math.abs(du) <= reach && Math.abs(dv) <= 0.16) {
       attacker.hitRegistered = true;
       const heavy = attacker.action !== "jab";
+      const baseDmg = PUNCH_DAMAGE[attacker.action] || 10;
       const midU = (attacker.u + defender.u) * 0.5;
       const midV = (attacker.v + defender.v) * 0.5;
 
       if (defender.action === "block") {
-        // Check for Perfect Block timing when player raises guard shortly before impact
-        const isPerfect =
-          defender.name === "player" && state.time - player.blockStartedAt <= 0.34;
-
-        playBlockSound();
-        spawnImpactSparks(midU, midV, 62, isPerfect ? "#34d399" : "#7dd3fc", isPerfect ? 14 : heavy ? 9 : 5);
-        defender.u = Math.max(0.08, Math.min(0.92, defender.u + attacker.facing * (heavy ? 0.028 : 0.016)));
-        screenShake = Math.max(screenShake, isPerfect ? 4.2 : heavy ? 3 : 1.5);
-
         if (defender.name === "player") {
-          openCounterWindow(opponent, isPerfect ? 1.15 : 0.78, isPerfect ? "PERFECT" : "BLOCKED");
-          spawnCallout(
-            player.u,
-            player.v,
-            96,
-            isPerfect ? "PERFECT BLOCK!" : "BLOCKED!",
-            isPerfect ? "#34d399" : "#7dd3fc",
-            isPerfect ? 1.15 : 0.95
-          );
-          if (isPerfect) {
+          const heldFor = state.time - player.blockStartedAt;
+          const isTimedBlock = heldFor <= TIMED_BLOCK_WINDOW;
+
+          if (isTimedBlock) {
+            // Timed correctly: 0 HEALTH LOST + big counter opportunity!
+            state.perfectBlocks += 1;
             state.score += 15;
             scoreEl.textContent = String(state.score);
+            playBlockSound();
+            spawnImpactSparks(midU, midV, 62, "#34d399", 15);
+            defender.u = Math.max(0.08, Math.min(0.92, defender.u + attacker.facing * 0.014));
+            screenShake = Math.max(screenShake, 3.8);
+            openCounterWindow(opponent, 1.15, "PERFECT");
+            spawnCallout(player.u, player.v, 100, "BLOCKED! 0 DMG", "#34d399", 1.16);
+          } else {
+            // Holding Space too early: guard leaks chip damage!
+            const chipDmg = Math.max(2, Math.round(baseDmg * LATE_BLOCK_CHIP_RATIO));
+            player.hp = Math.max(0, player.hp - chipDmg);
+            state.lateBlocks += 1;
+            playBlockSound();
+            spawnImpactSparks(midU, midV, 62, "#fbbf24", 9);
+            defender.u = Math.max(0.08, Math.min(0.92, defender.u + attacker.facing * (heavy ? 0.036 : 0.022)));
+            screenShake = Math.max(screenShake, heavy ? 4.2 : 2.4);
+            damageFlash = Math.max(damageFlash, 0.25);
+            openCounterWindow(opponent, 0.58, "BLOCKED");
+            spawnCallout(player.u, player.v, 98, `LATE BLOCK -${chipDmg}`, "#fbbf24", 0.96);
+
+            if (player.hp <= 0) {
+              triggerKnockout("opponent");
+              return;
+            }
           }
-          // Brief pause in AI combo so the player can clearly counter
+
+          // Pause AI combo slightly so player can respond
           opponent.comboQueue = [];
-          opponent.attackCooldown = Math.max(opponent.attackCooldown, 0.75);
+          opponent.attackCooldown = Math.max(opponent.attackCooldown, 0.72);
+        } else {
+          // AI blocks player punch: small chip damage
+          const chip = heavy ? 3 : 1;
+          opponent.hp = Math.max(0, opponent.hp - chip);
+          playBlockSound();
+          spawnImpactSparks(midU, midV, 62, "#7dd3fc", heavy ? 9 : 5);
+          defender.u = Math.max(0.08, Math.min(0.92, defender.u + attacker.facing * (heavy ? 0.028 : 0.016)));
+          screenShake = Math.max(screenShake, heavy ? 3 : 1.5);
+          if (opponent.hp <= 0) {
+            triggerKnockout("player");
+          }
         }
       } else {
         const isCounter = attacker.name === "player" && defender.counterWindow > 0;
+        const dmg =
+          attacker.name === "player"
+            ? isCounter
+              ? heavy
+                ? 22
+                : 14
+              : heavy
+                ? 13
+                : 8
+            : baseDmg;
+
+        defender.hp = Math.max(0, defender.hp - dmg);
         playHitSound(heavy || isCounter);
         spawnImpactSparks(
           midU,
           midV,
           attacker.action === "uppercut" ? 68 : 60,
-          isCounter ? "#34d399" : heavy ? "#fde047" : "#f8fafc",
+          isCounter ? "#34d399" : attacker.name === "opponent" ? "#ef4444" : heavy ? "#fde047" : "#f8fafc",
           isCounter ? 18 : heavy ? 13 : 8
         );
         defender.action = "hit";
@@ -891,10 +992,24 @@
           scoreEl.textContent = String(state.score);
 
           if (isCounter) {
+            state.countersLanded += 1;
             opponent.counterWindow = 0;
-            spawnCallout(opponent.u, opponent.v, 102, `COUNTER! +${pts}`, "#34d399", 1.25);
-          } else if (heavy) {
-            spawnCallout(opponent.u, opponent.v, 94, `+${pts}`, "#fde047", 0.95);
+            spawnCallout(opponent.u, opponent.v, 102, `COUNTER! -${dmg}`, "#34d399", 1.25);
+          } else {
+            spawnCallout(opponent.u, opponent.v, 94, `-${dmg}`, heavy ? "#fde047" : "#f8fafc", heavy ? 1.0 : 0.88);
+          }
+
+          if (opponent.hp <= 0) {
+            triggerKnockout("player");
+          }
+        } else {
+          // Player took an unblocked hit
+          state.hitsTaken += 1;
+          damageFlash = Math.max(damageFlash, heavy ? 0.65 : 0.42);
+          spawnCallout(player.u, player.v, 96, `-${dmg} HP`, "#f87171", heavy ? 1.1 : 0.95);
+
+          if (player.hp <= 0) {
+            triggerKnockout("opponent");
           }
         }
       }
@@ -2062,9 +2177,123 @@
   }
 
   function drawTimingLegend() {
-    // Compact, subtle broadcast-style hint pills near bottom corners of canvas during play
-    drawTimingBadge(118, 28, "YELLOW/RED ! = BLOCK [SPACE]", "rgba(15, 23, 42, 0.72)", "rgba(251, 191, 36, 0.55)", "#fef3c7", 1);
-    drawTimingBadge(684, 28, "GREEN RING = COUNTER [J / K]", "rgba(15, 23, 42, 0.72)", "rgba(52, 211, 153, 0.55)", "#d1fae5", 1);
+    // Compact broadcast-style legend pills tucked cleanly along bottom corners
+    drawTimingBadge(126, 578, "YELLOW/RED ! = TIME [SPACE]", "rgba(15, 23, 42, 0.78)", "rgba(251, 191, 36, 0.55)", "#fef3c7", 1);
+    drawTimingBadge(674, 578, "GREEN RING = COUNTER [J / K]", "rgba(15, 23, 42, 0.78)", "rgba(52, 211, 153, 0.55)", "#d1fae5", 1);
+  }
+
+  function drawHealthBars() {
+    const barW = 286;
+    const barH = 18;
+    const topY = 20;
+    const leftX = 24;
+    const rightX = GAME_WIDTH - 24 - barW;
+
+    // Player Health Bar (Red Corner)
+    drawSingleHealthBar(leftX, topY, barW, barH, player.hp, player.displayHp, "YOU", "#ef4444", "#fbbf24", false);
+
+    // Opponent Health Bar (Blue Corner)
+    drawSingleHealthBar(rightX, topY, barW, barH, opponent.hp, opponent.displayHp, "OPPONENT", "#3b82f6", "#7dd3fc", true);
+
+    // Center VS badge
+    ctx.save();
+    ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+    ctx.strokeStyle = "rgba(251, 191, 36, 0.75)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(GAME_WIDTH / 2, topY + barH / 2, 20, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.font = "900 12px system-ui, sans-serif";
+    ctx.fillStyle = "#fef3c7";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("VS", GAME_WIDTH / 2, topY + barH / 2 + 0.5);
+    ctx.restore();
+  }
+
+  function drawSingleHealthBar(x, y, w, h, hp, displayHp, label, fillColor, accentColor, alignRight) {
+    const ratio = Math.max(0, Math.min(1, hp / MAX_HP));
+    const trailRatio = Math.max(ratio, Math.min(1, displayHp / MAX_HP));
+
+    ctx.save();
+    // Outer backing container
+    ctx.fillStyle = "rgba(9, 12, 20, 0.86)";
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    // Delayed white/gold damage trail
+    const trailW = (w - 4) * trailRatio;
+    const fillW = (w - 4) * ratio;
+    const innerX = x + 2;
+    const innerY = y + 2;
+    const innerH = h - 4;
+
+    if (trailW > 0) {
+      ctx.fillStyle = "rgba(254, 243, 199, 0.65)";
+      const tx = alignRight ? innerX + (w - 4) - trailW : innerX;
+      ctx.beginPath();
+      ctx.roundRect(tx, innerY, trailW, innerH, 4);
+      ctx.fill();
+    }
+
+    // Active HP fill
+    if (fillW > 0) {
+      const grad = ctx.createLinearGradient(x, y, x + w, y);
+      if (ratio < 0.28) {
+        grad.addColorStop(0, "#dc2626");
+        grad.addColorStop(1, "#f97316");
+      } else if (alignRight) {
+        grad.addColorStop(0, accentColor);
+        grad.addColorStop(1, fillColor);
+      } else {
+        grad.addColorStop(0, fillColor);
+        grad.addColorStop(1, accentColor);
+      }
+      ctx.fillStyle = grad;
+      const fx = alignRight ? innerX + (w - 4) - fillW : innerX;
+      ctx.beginPath();
+      ctx.roundRect(fx, innerY, fillW, innerH, 4);
+      ctx.fill();
+    }
+
+    // Gloss highlight line across top half
+    ctx.fillStyle = "rgba(255, 255, 255, 0.2)";
+    ctx.fillRect(innerX + 2, innerY + 1, w - 8, 3.5);
+
+    // Fighter label & numeric HP readout below bar
+    ctx.font = "800 11px system-ui, sans-serif";
+    ctx.textBaseline = "top";
+    ctx.fillStyle = "#f1f5f9";
+    if (alignRight) {
+      ctx.textAlign = "right";
+      ctx.fillText(label, x + w, y + h + 5);
+      ctx.textAlign = "left";
+      ctx.fillStyle = accentColor;
+      ctx.fillText(`${Math.ceil(hp)}/${MAX_HP}`, x, y + h + 5);
+    } else {
+      ctx.textAlign = "left";
+      ctx.fillText(label, x, y + h + 5);
+      ctx.textAlign = "right";
+      ctx.fillStyle = accentColor;
+      ctx.fillText(`${Math.ceil(hp)}/${MAX_HP}`, x + w, y + h + 5);
+    }
+
+    ctx.restore();
+  }
+
+  function drawDamageVignette() {
+    if (damageFlash <= 0.01) return;
+    const grad = ctx.createRadialGradient(400, 300, 180, 400, 300, 490);
+    grad.addColorStop(0, "rgba(239, 68, 68, 0)");
+    grad.addColorStop(1, `rgba(220, 38, 38, ${damageFlash * 0.58})`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
   }
 
   function drawBoxer(fighter, palette) {
@@ -2359,18 +2588,20 @@
       }
     }
 
-    // Active block guard shimmer arc
+    // Active block guard shimmer arc (bright emerald/gold while timed window is fresh, muted slate if held too early)
     if (fighter.action === "block") {
+      const isPlayerGuardFresh =
+        fighter.name !== "player" || state.time - player.blockStartedAt <= TIMED_BLOCK_WINDOW;
       ctx.save();
-      ctx.strokeStyle = palette.ringAccent;
-      ctx.lineWidth = 3;
+      ctx.strokeStyle = isPlayerGuardFresh ? "#34d399" : "rgba(148, 163, 184, 0.65)";
+      ctx.lineWidth = isPlayerGuardFresh ? 3.6 : 2.2;
       ctx.lineCap = "round";
       ctx.beginPath();
       ctx.arc(13, -62, 16, -Math.PI * 0.6, Math.PI * 0.42);
       ctx.stroke();
 
-      ctx.strokeStyle = "rgba(254, 249, 195, 0.5)";
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = isPlayerGuardFresh ? "rgba(254, 249, 195, 0.75)" : "rgba(251, 191, 36, 0.3)";
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.arc(14, -62, 20, -Math.PI * 0.5, Math.PI * 0.32);
       ctx.stroke();
@@ -2494,7 +2725,7 @@
     drawCornerAccessories();
     drawBackAndSideRopes();
 
-    if (state.mode === "playing" || state.mode === "paused") {
+    if (state.mode === "playing" || state.mode === "paused" || state.mode === "gameover") {
       // Depth-sort boxers by their ring depth (v) so the closer fighter renders in front
       const fighters = [
         { fighter: player, palette: PLAYER_PALETTE },
@@ -2505,7 +2736,9 @@
         drawBoxer(entry.fighter, entry.palette);
       }
 
-      drawOpponentTimingIndicators();
+      if (state.mode === "playing") {
+        drawOpponentTimingIndicators();
+      }
       drawImpactSparks();
       drawCallouts();
     }
@@ -2515,7 +2748,11 @@
     drawAtmosphericDust();
     drawRingsideDeskAndForegroundCrowd();
     drawArenaVignette();
+    drawDamageVignette();
 
+    if (state.mode === "playing" || state.mode === "paused" || state.mode === "gameover") {
+      drawHealthBars();
+    }
     if (state.mode === "playing") {
       drawTimingLegend();
     }
@@ -2592,6 +2829,16 @@
     });
 
     mainMenuBtn.addEventListener("click", () => {
+      playClickSound();
+      setMode("menu");
+    });
+
+    rematchBtn.addEventListener("click", () => {
+      playBellSound();
+      resetGame();
+    });
+
+    resultMenuBtn.addEventListener("click", () => {
       playClickSound();
       setMode("menu");
     });

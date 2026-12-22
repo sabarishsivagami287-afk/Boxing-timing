@@ -94,7 +94,7 @@
             <li><span class="key-group"><kbd>K</kbd></span> — Right Punch</li>
             <li><span class="key-group"><kbd>P</kbd></span> — Pause &nbsp;|&nbsp; <span class="key-group"><kbd>R</kbd></span> — Reset &nbsp;|&nbsp; <span class="key-group"><kbd>Esc</kbd></span> — Menu</li>
           </ul>
-          <p class="panel-note">Watch the timing cues: <strong>Yellow/Red !</strong> ring on the opponent means <strong>BLOCK (Space)</strong>. A <strong>Green/Gold</strong> ring after blocking or a missed heavy shot opens a <strong>COUNTER (J/K)</strong> bonus!</p>
+          <p class="panel-note">Time your <strong>Space</strong> block during the <strong>Yellow/Red !</strong> ring to take <strong>0 damage</strong>. Holding Space too early causes chip damage! Follow up on the <strong>Green Ring</strong> to counter with <strong>J / K</strong>.</p>
           <button id="howToPlayBackBtn" class="menu-btn btn-primary btn-compact" type="button">Back to Menu</button>
         </div>
       </section>
@@ -138,6 +138,19 @@
           <div class="pause-actions">
             <button id="resumeBtn" class="menu-btn btn-primary btn-compact" type="button">Resume</button>
             <button id="mainMenuBtn" class="menu-btn btn-compact" type="button">Main Menu</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Knockout / Match Over Overlay -->
+      <section id="gameOverOverlay" class="overlay hidden" aria-label="Match Result">
+        <div class="panel-card compact-card">
+          <span id="resultBadge" class="title-badge">Knockout</span>
+          <h2 id="resultTitle">VICTORY!</h2>
+          <p id="resultStats" class="panel-note">Score: 0</p>
+          <div class="pause-actions">
+            <button id="rematchBtn" class="menu-btn btn-primary btn-compact" type="button">Rematch</button>
+            <button id="resultMenuBtn" class="menu-btn btn-compact" type="button">Main Menu</button>
           </div>
         </div>
       </section>
