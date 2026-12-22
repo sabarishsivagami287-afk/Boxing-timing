@@ -5,6 +5,7 @@
   const GAME_WIDTH = 800;
   const GAME_HEIGHT = 600;
   const MAX_DELTA_TIME = 0.05;
+  const ROUND_DURATION = 90; // 1:30 boxing round countdown
   const STORAGE_KEY = "ironRingSettings";
 
   const SPEED_PRESETS = {
@@ -32,6 +33,7 @@
   const canvas = document.getElementById("gameCanvas");
   const ctx = canvas.getContext("2d");
   const scoreEl = document.getElementById("score");
+  const timerEl = document.getElementById("timer");
   const stanceEl = document.getElementById("stance");
   const fpsEl = document.getElementById("fps");
   const statusEl = document.getElementById("status");
@@ -44,7 +46,10 @@
   const gameOverOverlayEl = document.getElementById("gameOverOverlay");
   const resultBadgeEl = document.getElementById("resultBadge");
   const resultTitleEl = document.getElementById("resultTitle");
-  const resultStatsEl = document.getElementById("resultStats");
+  const resultGradeEl = document.getElementById("resultGrade");
+  const resultScoreEl = document.getElementById("resultScore");
+  const resultBestEl = document.getElementById("resultBest");
+  const resultBreakdownEl = document.getElementById("resultBreakdown");
 
   // Buttons
   const playBtn = document.getElementById("playBtn");
@@ -71,6 +76,7 @@
     volume: 70,
     difficulty: "normal",
     effectsEnabled: true,
+    bestScore: 0,
   };
 
   const settings = loadSettings();
@@ -366,11 +372,48 @@
     fps: 0,
     time: 0,
     winner: null,
+    matchTime: 0,
+    timeRemaining: ROUND_DURATION,
+    lastCountdownTick: ROUND_DURATION,
+    endReason: "KO",
+    streak: 0,
+    maxStreak: 0,
     perfectBlocks: 0,
     lateBlocks: 0,
     hitsTaken: 0,
     countersLanded: 0,
+    punchesThrown: 0,
+    punchesLanded: 0,
+    blockPoints: 0,
+    counterPoints: 0,
+    hitPoints: 0,
   };
+
+  function getScoreMultiplier() {
+    if (state.streak >= 10) return 2.5;
+    if (state.streak >= 7) return 2.0;
+    if (state.streak >= 4) return 1.5;
+    if (state.streak >= 2) return 1.25;
+    return 1.0;
+  }
+
+  function awardPoints(basePoints, category) {
+    const mult = getScoreMultiplier();
+    const earned = Math.round(basePoints * mult);
+    state.score += earned;
+    if (category === "block") state.blockPoints += earned;
+    if (category === "counter") state.counterPoints += earned;
+    if (category === "hit") state.hitPoints += earned;
+    scoreEl.textContent = String(state.score);
+    return { earned, mult };
+  }
+
+  function incrementStreak() {
+    state.streak += 1;
+    if (state.streak > state.maxStreak) {
+      state.maxStreak = state.streak;
+    }
+  }
 
   // Health & timed blocking constants
   const MAX_HP = 100;
@@ -594,6 +637,9 @@
       }
     }
 
+    if (fighter.name === "player") {
+      state.punchesThrown += 1;
+    }
     if (fighter.name === "opponent") {
       fighter.counterWindow = 0;
       fighter.attackTelegraphHit = false;
@@ -707,10 +753,21 @@
     opponent.strafeDir = Math.random() < 0.5 ? 1 : -1;
 
     state.winner = null;
+    state.matchTime = 0;
+    state.timeRemaining = ROUND_DURATION;
+    state.lastCountdownTick = ROUND_DURATION;
+    state.endReason = "KO";
+    state.streak = 0;
+    state.maxStreak = 0;
     state.perfectBlocks = 0;
     state.lateBlocks = 0;
     state.hitsTaken = 0;
     state.countersLanded = 0;
+    state.punchesThrown = 0;
+    state.punchesLanded = 0;
+    state.blockPoints = 0;
+    state.counterPoints = 0;
+    state.hitPoints = 0;
 
     impactSparks.length = 0;
     shockwaves.length = 0;
@@ -721,21 +778,85 @@
     updateStanceHud();
   }
 
-  function triggerKnockout(winner) {
+  function computePerformanceGrade(totalScore, accuracy, defenseRate, won) {
+    if (won && totalScore >= 1800 && accuracy >= 65 && defenseRate >= 60) return "S";
+    if (won && totalScore >= 1200) return "A";
+    if (won || totalScore >= 750) return "B";
+    if (totalScore >= 350) return "C";
+    return "D";
+  }
+
+  function formatTime(seconds) {
+    const clamped = Math.max(0, Math.ceil(seconds));
+    const mins = Math.floor(clamped / 60);
+    const secs = clamped % 60;
+    return `${mins}:${String(secs).padStart(2, "0")}`;
+  }
+
+  function updateTimerHud() {
+    if (timerEl) {
+      timerEl.textContent = formatTime(state.timeRemaining);
+    }
+  }
+
+  function triggerKnockout(winner, reason = "KO") {
     state.winner = winner;
+    state.endReason = reason;
+    const won = winner === "player";
+    const isDraw = winner === "draw";
     playBellSound();
     setTimeout(playBellSound, 260);
     setTimeout(playBellSound, 520);
 
-    if (winner === "player") {
-      resultBadgeEl.textContent = "Knockout Victory";
-      resultTitleEl.textContent = "YOU WIN!";
-    } else {
-      resultBadgeEl.textContent = "Knocked Out";
-      resultTitleEl.textContent = "DEFEAT";
+    const accuracy =
+      state.punchesThrown > 0
+        ? Math.min(100, Math.round((state.punchesLanded / state.punchesThrown) * 100))
+        : 0;
+    const totalDefended = state.perfectBlocks + state.lateBlocks;
+    const defenseAttempts = totalDefended + state.hitsTaken;
+    const defenseRate =
+      defenseAttempts > 0 ? Math.round((totalDefended / defenseAttempts) * 100) : 100;
+
+    // Performance bonuses awarded at match end
+    const hpBonus = won ? Math.round(player.hp) * 5 : 0;
+    const accuracyBonus = Math.round(accuracy * 3);
+    const defenseBonus = Math.round(defenseRate * 2);
+    const speedBonus = won && reason === "KO" ? Math.round(Math.max(0, 60 - state.matchTime) * 4) : 0;
+    const perfBonus = hpBonus + accuracyBonus + defenseBonus + speedBonus;
+
+    state.score += perfBonus;
+    scoreEl.textContent = String(state.score);
+
+    const isNewBest = state.score > (settings.bestScore || 0);
+    if (isNewBest) {
+      settings.bestScore = state.score;
+      saveSettings();
     }
 
-    resultStatsEl.textContent = `Score: ${state.score}  •  Timed Blocks: ${state.perfectBlocks}  •  Late Blocks: ${state.lateBlocks}  •  Counters: ${state.countersLanded}`;
+    const grade = computePerformanceGrade(state.score, accuracy, defenseRate, won);
+
+    if (reason === "TIME") {
+      resultBadgeEl.textContent = isDraw ? "Split Draw" : won ? "Decision Victory" : "Decision Loss";
+      resultTitleEl.textContent = isDraw ? "DRAW!" : won ? "YOU WIN!" : "DEFEAT";
+    } else {
+      resultBadgeEl.textContent = won ? "Knockout Victory" : "Knocked Out";
+      resultTitleEl.textContent = won ? "YOU WIN!" : "DEFEAT";
+    }
+    resultGradeEl.textContent = grade;
+    resultGradeEl.className = `grade-badge grade-${grade.toLowerCase()}`;
+    resultScoreEl.textContent = String(state.score);
+    resultBestEl.textContent = isNewBest ? "★ NEW BEST!" : `Best: ${settings.bestScore}`;
+
+    resultBreakdownEl.innerHTML = [
+      `<div class="stat-tile highlight"><span class="stat-name">Timed Blocks</span><span class="stat-val">${state.perfectBlocks} (+${state.blockPoints})</span></div>`,
+      `<div class="stat-tile highlight"><span class="stat-name">Counters</span><span class="stat-val">${state.countersLanded} (+${state.counterPoints})</span></div>`,
+      `<div class="stat-tile"><span class="stat-name">Accuracy</span><span class="stat-val">${accuracy}%</span></div>`,
+      `<div class="stat-tile"><span class="stat-name">Defense Rate</span><span class="stat-val">${defenseRate}%</span></div>`,
+      `<div class="stat-tile"><span class="stat-name">Best Streak</span><span class="stat-val">${state.maxStreak}</span></div>`,
+      `<div class="stat-tile"><span class="stat-name">HP Bonus</span><span class="stat-val">+${hpBonus}</span></div>`,
+      `<div class="stat-tile bonus" style="grid-column: 1 / -1;"><span class="stat-name">Total Performance Bonus (Acc / Def / Speed)</span><span class="stat-val">+${perfBonus}</span></div>`,
+    ].join("");
+
     setMode("gameover");
   }
 
@@ -792,6 +913,7 @@
 
   function updateHud() {
     scoreEl.textContent = String(state.score);
+    updateTimerHud();
     fpsEl.textContent = String(state.fps);
     updateStanceHud();
     const labels = {
@@ -970,29 +1092,31 @@
           const isTimedBlock = heldFor <= TIMED_BLOCK_WINDOW;
 
           if (isTimedBlock) {
-            // Timed correctly: 0 HEALTH LOST + big counter opportunity!
+            // Timed correctly: 0 HEALTH LOST + streak boost + big counter opportunity!
             state.perfectBlocks += 1;
-            state.score += 15;
-            scoreEl.textContent = String(state.score);
+            incrementStreak();
+            const { earned, mult } = awardPoints(50, "block");
             playBlockSound();
             spawnImpactSparks(midU, midV, 62, "#34d399", 15);
             spawnShockwave(midU, midV, 62, "#34d399", 54);
             defender.u = Math.max(0.08, Math.min(0.92, defender.u + attacker.facing * 0.01));
             screenShake = Math.max(screenShake, 3.8);
             openCounterWindow(opponent, 1.35, "PERFECT");
-            spawnCallout(player.u, player.v, 100, "BLOCKED! COUNTER!", "#34d399", 1.16);
+            const multTag = mult > 1 ? ` x${mult}` : "";
+            spawnCallout(player.u, player.v, 100, `BLOCK! +${earned}${multTag}`, "#34d399", 1.16);
           } else {
-            // Holding Space too early: guard leaks chip damage!
+            // Holding Space too early: guard leaks chip damage, smaller score award
             const chipDmg = Math.max(2, Math.round(baseDmg * LATE_BLOCK_CHIP_RATIO));
             player.hp = Math.max(0, player.hp - chipDmg);
             state.lateBlocks += 1;
+            awardPoints(15, "block");
             playBlockSound();
             spawnImpactSparks(midU, midV, 62, "#fbbf24", 9);
             defender.u = Math.max(0.08, Math.min(0.92, defender.u + attacker.facing * (heavy ? 0.02 : 0.012)));
             screenShake = Math.max(screenShake, heavy ? 4.2 : 2.4);
             damageFlash = Math.max(damageFlash, 0.25);
             openCounterWindow(opponent, 0.72, "BLOCKED");
-            spawnCallout(player.u, player.v, 98, `LATE BLOCK -${chipDmg}`, "#fbbf24", 0.96);
+            spawnCallout(player.u, player.v, 98, `LATE -${chipDmg} HP`, "#fbbf24", 0.96);
 
             if (player.hp <= 0) {
               triggerKnockout("opponent");
@@ -1055,25 +1179,29 @@
         screenShake = Math.max(screenShake, isCounter ? 9.5 : heavy ? 6.5 : 3.2);
 
         if (attacker.name === "player") {
-          const pts = isCounter ? (heavy ? 60 : 40) : heavy ? 25 : 10;
-          state.score += pts;
-          scoreEl.textContent = String(state.score);
+          state.punchesLanded += 1;
+          incrementStreak();
 
           if (isCounter) {
             state.countersLanded += 1;
+            const { earned, mult } = awardPoints(heavy ? 150 : 100, "counter");
             opponent.counterWindow = 0;
             player.isCounterAttack = false;
-            spawnCallout(opponent.u, opponent.v, 106, `COUNTER! -${dmg}`, "#34d399", 1.32);
+            const multTag = mult > 1 ? ` x${mult}` : "";
+            spawnCallout(opponent.u, opponent.v, 106, `COUNTER! +${earned}${multTag}`, "#34d399", 1.32);
           } else {
-            spawnCallout(opponent.u, opponent.v, 94, `-${dmg}`, heavy ? "#fde047" : "#f8fafc", heavy ? 1.0 : 0.88);
+            const { earned, mult } = awardPoints(heavy ? 40 : 25, "hit");
+            const multTag = mult > 1 ? ` x${mult}` : "";
+            spawnCallout(opponent.u, opponent.v, 94, `+${earned}${multTag}`, heavy ? "#fde047" : "#f8fafc", heavy ? 1.0 : 0.88);
           }
 
           if (opponent.hp <= 0) {
             triggerKnockout("player");
           }
         } else {
-          // Player took an unblocked hit
+          // Player took an unblocked hit — resets momentum streak!
           state.hitsTaken += 1;
+          state.streak = 0;
           damageFlash = Math.max(damageFlash, heavy ? 0.65 : 0.42);
           spawnCallout(player.u, player.v, 96, `-${dmg} HP`, "#f87171", heavy ? 1.1 : 0.95);
 
@@ -1361,6 +1489,28 @@
         hitstopTimer = Math.max(0, hitstopTimer - dt);
         return;
       }
+      state.matchTime += dt;
+      state.timeRemaining = Math.max(0, ROUND_DURATION - state.matchTime);
+      updateTimerHud();
+
+      // Subtle final-countdown tick sound on the last 5 seconds
+      const secLeft = Math.ceil(state.timeRemaining);
+      if (secLeft < state.lastCountdownTick && secLeft <= 5 && secLeft >= 1) {
+        playTone(880, 0.06, "triangle", 0.14);
+      }
+      state.lastCountdownTick = secLeft;
+
+      if (state.timeRemaining <= 0) {
+        if (player.hp > opponent.hp) {
+          triggerKnockout("player", "TIME");
+        } else if (opponent.hp > player.hp) {
+          triggerKnockout("opponent", "TIME");
+        } else {
+          triggerKnockout("draw", "TIME");
+        }
+        return;
+      }
+
       updatePlayer(dt);
       updateOpponentAI(dt);
       keepFightersSeparated();
@@ -2325,7 +2475,7 @@
       true
     );
 
-    // Center VS medallion
+    // Center VS medallion & round countdown timer
     const centerY = topY + barH / 2;
     ctx.save();
     ctx.fillStyle = "#090c14";
@@ -2342,6 +2492,45 @@
     ctx.textBaseline = "middle";
     ctx.fillText("VS", GAME_WIDTH / 2, centerY + 0.5);
     ctx.restore();
+
+    // Countdown timer clock badge centered beneath VS medallion
+    const secs = Math.ceil(state.timeRemaining);
+    const isUrgent = secs <= 10 && secs > 0;
+    const isWarning = secs <= 20 && secs > 10;
+    const clockText = formatTime(state.timeRemaining);
+    const clockPulse = isUrgent && state.mode === "playing" ? 1 + Math.sin(state.time * 16) * 0.06 : 1;
+
+    ctx.save();
+    ctx.translate(GAME_WIDTH / 2, 74);
+    ctx.scale(clockPulse, clockPulse);
+    ctx.fillStyle = isUrgent ? "rgba(127, 29, 29, 0.94)" : "rgba(9, 12, 20, 0.92)";
+    ctx.strokeStyle = isUrgent ? "#ef4444" : isWarning ? "#fbbf24" : "rgba(251, 191, 36, 0.72)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(-42, -14, 84, 28, 999);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.font = "900 15px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.fillStyle = isUrgent ? "#fecaca" : isWarning ? "#fde047" : "#f8fafc";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(clockText, 0, 0.5);
+    ctx.restore();
+
+    // Live multiplier & streak pill beneath timer clock when building momentum
+    if (state.streak >= 2 && state.mode === "playing") {
+      const mult = getScoreMultiplier();
+      drawTimingBadge(
+        GAME_WIDTH / 2,
+        104,
+        `${state.streak} STREAK  •  x${mult}`,
+        mult >= 2 ? "rgba(120, 53, 15, 0.92)" : "rgba(6, 78, 59, 0.9)",
+        mult >= 2 ? "#fbbf24" : "#34d399",
+        "#fef9c3",
+        1 + Math.sin(state.time * 12) * 0.03
+      );
+    }
   }
 
   function drawSingleHealthBar(x, y, w, h, hp, displayHp, name, cornerLabel, fillColor, accentColor, alignRight) {
