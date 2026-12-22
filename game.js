@@ -532,8 +532,8 @@
       idle: "Idle",
       walk: "Footwork",
       block: "Blocking",
-      jab: "Jab!",
-      cross: "Cross!",
+      jab: "Left Punch!",
+      cross: "Right Punch!",
       hook: "Hook!",
       uppercut: "Uppercut!",
       hit: "Staggered",
@@ -689,7 +689,7 @@
       event.preventDefault();
     }
 
-    if ((key === "p" || key === " ") && !event.repeat && (isPlaying || isPaused)) {
+    if (key === "p" && !event.repeat && (isPlaying || isPaused)) {
       togglePause();
       return;
     }
@@ -701,17 +701,17 @@
     }
 
     if (isPlaying) {
-      if ((key === "j" || key === "z") && !event.repeat) {
-        triggerPunch("combo");
+      if (key === "j" && !event.repeat) {
+        triggerPunch("jab");
         return;
       }
 
-      if ((key === "l" || key === "c") && !event.repeat) {
-        triggerPunch("hook");
+      if (key === "k" && !event.repeat) {
+        triggerPunch("cross");
         return;
       }
 
-      if ((key === "k" || key === "shift" || key === "x") && !event.repeat && !player.blocking && !isPunching()) {
+      if (key === " " && !event.repeat && !player.blocking && !isPunching()) {
         playBlockSound();
       }
 
@@ -845,12 +845,12 @@
     let moveX = 0;
     let moveY = 0;
 
-    if (keys.has("arrowleft") || keys.has("a")) moveX -= 1;
-    if (keys.has("arrowright") || keys.has("d")) moveX += 1;
-    if (keys.has("arrowup") || keys.has("w")) moveY -= 1;
-    if (keys.has("arrowdown") || keys.has("s")) moveY += 1;
+    if (keys.has("arrowleft")) moveX -= 1;
+    if (keys.has("arrowright")) moveX += 1;
+    if (keys.has("arrowup")) moveY -= 1;
+    if (keys.has("arrowdown")) moveY += 1;
 
-    const wantsBlock = keys.has("k") || keys.has("shift") || keys.has("x");
+    const wantsBlock = keys.has(" ");
     const prevAction = player.action;
 
     if (player.comboWindow > 0) {
@@ -2261,11 +2261,11 @@
     window.addEventListener("keyup", handleKeyUp);
     window.addEventListener("blur", handleBlur);
 
-    // Allow clicking on the canvas during play to throw Jab/Cross combos
+    // Allow clicking on the canvas during play to throw Left/Right punches
     canvas.addEventListener("mousedown", (event) => {
       if (state.mode !== "playing") return;
-      if (event.button === 0) triggerPunch("combo");
-      if (event.button === 2) triggerPunch("hook");
+      if (event.button === 0) triggerPunch("jab");
+      if (event.button === 2) triggerPunch("cross");
     });
 
     canvas.addEventListener("contextmenu", (event) => {
