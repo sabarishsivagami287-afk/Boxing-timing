@@ -2278,70 +2278,118 @@
   }
 
   function drawHealthBars() {
-    const barW = 286;
-    const barH = 18;
-    const topY = 20;
-    const leftX = 24;
-    const rightX = GAME_WIDTH - 24 - barW;
+    const barW = 322;
+    const barH = 24;
+    const topY = 18;
+    const leftX = 22;
+    const rightX = GAME_WIDTH - 22 - barW;
+
+    // Subtle broadcast top plate for crisp readability over overhead arena lights
+    ctx.save();
+    ctx.fillStyle = "rgba(5, 7, 13, 0.72)";
+    ctx.beginPath();
+    ctx.roundRect(12, 10, GAME_WIDTH - 24, 58, 12);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.1)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
 
     // Player Health Bar (Red Corner)
-    drawSingleHealthBar(leftX, topY, barW, barH, player.hp, player.displayHp, "YOU", "#ef4444", "#fbbf24", false);
+    drawSingleHealthBar(
+      leftX,
+      topY,
+      barW,
+      barH,
+      player.hp,
+      player.displayHp,
+      "PLAYER",
+      "RED CORNER",
+      "#dc2626",
+      "#fbbf24",
+      false
+    );
 
     // Opponent Health Bar (Blue Corner)
-    drawSingleHealthBar(rightX, topY, barW, barH, opponent.hp, opponent.displayHp, "OPPONENT", "#3b82f6", "#7dd3fc", true);
+    drawSingleHealthBar(
+      rightX,
+      topY,
+      barW,
+      barH,
+      opponent.hp,
+      opponent.displayHp,
+      "OPPONENT",
+      "BLUE CORNER",
+      "#2563eb",
+      "#38bdf8",
+      true
+    );
 
-    // Center VS badge
+    // Center VS medallion
+    const centerY = topY + barH / 2;
     ctx.save();
-    ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
-    ctx.strokeStyle = "rgba(251, 191, 36, 0.75)";
-    ctx.lineWidth = 2;
+    ctx.fillStyle = "#090c14";
+    ctx.strokeStyle = "#fbbf24";
+    ctx.lineWidth = 2.4;
     ctx.beginPath();
-    ctx.arc(GAME_WIDTH / 2, topY + barH / 2, 20, 0, Math.PI * 2);
+    ctx.arc(GAME_WIDTH / 2, centerY, 22, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    ctx.font = "900 12px system-ui, sans-serif";
+    ctx.font = "900 13px system-ui, sans-serif";
     ctx.fillStyle = "#fef3c7";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("VS", GAME_WIDTH / 2, topY + barH / 2 + 0.5);
+    ctx.fillText("VS", GAME_WIDTH / 2, centerY + 0.5);
     ctx.restore();
   }
 
-  function drawSingleHealthBar(x, y, w, h, hp, displayHp, label, fillColor, accentColor, alignRight) {
+  function drawSingleHealthBar(x, y, w, h, hp, displayHp, name, cornerLabel, fillColor, accentColor, alignRight) {
     const ratio = Math.max(0, Math.min(1, hp / MAX_HP));
     const trailRatio = Math.max(ratio, Math.min(1, displayHp / MAX_HP));
+    const lowHp = ratio > 0 && ratio <= 0.25;
+    const pulse = lowHp ? 0.55 + Math.sin(state.time * 14) * 0.45 : 0;
 
     ctx.save();
+
+    // Low-health danger halo
+    if (lowHp) {
+      ctx.shadowColor = "rgba(239, 68, 68, 0.85)";
+      ctx.shadowBlur = 10 + pulse * 10;
+    }
+
     // Outer backing container
-    ctx.fillStyle = "rgba(9, 12, 20, 0.86)";
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
-    ctx.lineWidth = 1.8;
+    ctx.fillStyle = "rgba(10, 14, 24, 0.95)";
+    ctx.strokeStyle = lowHp ? `rgba(248, 113, 113, ${0.6 + pulse * 0.4})` : "rgba(255, 255, 255, 0.34)";
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.roundRect(x, y, w, h, 6);
+    ctx.roundRect(x, y, w, h, 7);
     ctx.fill();
     ctx.stroke();
+    ctx.shadowBlur = 0;
 
-    // Delayed white/gold damage trail
-    const trailW = (w - 4) * trailRatio;
-    const fillW = (w - 4) * ratio;
-    const innerX = x + 2;
-    const innerY = y + 2;
-    const innerH = h - 4;
+    const pad = 3;
+    const innerX = x + pad;
+    const innerY = y + pad;
+    const innerW = w - pad * 2;
+    const innerH = h - pad * 2;
 
+    // Delayed white/gold damage trail bar
+    const trailW = innerW * trailRatio;
     if (trailW > 0) {
-      ctx.fillStyle = "rgba(254, 243, 199, 0.65)";
-      const tx = alignRight ? innerX + (w - 4) - trailW : innerX;
+      ctx.fillStyle = "rgba(254, 243, 199, 0.78)";
+      const tx = alignRight ? innerX + innerW - trailW : innerX;
       ctx.beginPath();
-      ctx.roundRect(tx, innerY, trailW, innerH, 4);
+      ctx.roundRect(tx, innerY, trailW, innerH, 5);
       ctx.fill();
     }
 
-    // Active HP fill
+    // Active HP fill gradient
+    const fillW = innerW * ratio;
     if (fillW > 0) {
       const grad = ctx.createLinearGradient(x, y, x + w, y);
-      if (ratio < 0.28) {
-        grad.addColorStop(0, "#dc2626");
+      if (lowHp) {
+        grad.addColorStop(0, "#b91c1c");
         grad.addColorStop(1, "#f97316");
       } else if (alignRight) {
         grad.addColorStop(0, accentColor);
@@ -2351,32 +2399,61 @@
         grad.addColorStop(1, accentColor);
       }
       ctx.fillStyle = grad;
-      const fx = alignRight ? innerX + (w - 4) - fillW : innerX;
+      const fx = alignRight ? innerX + innerW - fillW : innerX;
       ctx.beginPath();
-      ctx.roundRect(fx, innerY, fillW, innerH, 4);
+      ctx.roundRect(fx, innerY, fillW, innerH, 5);
       ctx.fill();
     }
 
-    // Gloss highlight line across top half
-    ctx.fillStyle = "rgba(255, 255, 255, 0.2)";
-    ctx.fillRect(innerX + 2, innerY + 1, w - 8, 3.5);
+    // Gloss highlight along top strip
+    ctx.fillStyle = "rgba(255, 255, 255, 0.22)";
+    ctx.fillRect(innerX + 2, innerY + 1, innerW - 4, 5);
 
-    // Fighter label & numeric HP readout below bar
+    // Subtle 10% segment notch dividers
+    ctx.strokeStyle = "rgba(7, 10, 18, 0.35)";
+    ctx.lineWidth = 1.2;
+    for (let i = 1; i < 10; i += 1) {
+      const nx = innerX + (innerW * i) / 10;
+      ctx.beginPath();
+      ctx.moveTo(nx, innerY);
+      ctx.lineTo(nx, innerY + innerH);
+      ctx.stroke();
+    }
+
+    // Numeric HP readout inside the bar for instant visibility
+    const hpText = `${Math.ceil(hp)} / ${MAX_HP}`;
+    ctx.font = "900 11.5px system-ui, sans-serif";
+    ctx.textBaseline = "middle";
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "rgba(7, 10, 18, 0.8)";
+    ctx.fillStyle = "#f8fafc";
+    if (alignRight) {
+      ctx.textAlign = "left";
+      ctx.strokeText(hpText, innerX + 10, y + h / 2 + 0.5);
+      ctx.fillText(hpText, innerX + 10, y + h / 2 + 0.5);
+    } else {
+      ctx.textAlign = "right";
+      ctx.strokeText(hpText, innerX + innerW - 10, y + h / 2 + 0.5);
+      ctx.fillText(hpText, innerX + innerW - 10, y + h / 2 + 0.5);
+    }
+
+    // Fighter name & corner label directly underneath the bar
     ctx.font = "800 11px system-ui, sans-serif";
     ctx.textBaseline = "top";
-    ctx.fillStyle = "#f1f5f9";
     if (alignRight) {
       ctx.textAlign = "right";
-      ctx.fillText(label, x + w, y + h + 5);
+      ctx.fillStyle = "#f8fafc";
+      ctx.fillText(name, x + w - 2, y + h + 6);
       ctx.textAlign = "left";
       ctx.fillStyle = accentColor;
-      ctx.fillText(`${Math.ceil(hp)}/${MAX_HP}`, x, y + h + 5);
+      ctx.fillText(cornerLabel, x + 2, y + h + 6);
     } else {
       ctx.textAlign = "left";
-      ctx.fillText(label, x, y + h + 5);
+      ctx.fillStyle = "#f8fafc";
+      ctx.fillText(name, x + 2, y + h + 6);
       ctx.textAlign = "right";
       ctx.fillStyle = accentColor;
-      ctx.fillText(`${Math.ceil(hp)}/${MAX_HP}`, x + w, y + h + 5);
+      ctx.fillText(cornerLabel, x + w - 2, y + h + 6);
     }
 
     ctx.restore();
