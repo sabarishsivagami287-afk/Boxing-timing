@@ -338,6 +338,7 @@
   const dustMotes = createDustMotes();
   const flashes = [];
   const impactSparks = [];
+  const callouts = [];
   let flashTimer = 0.25;
   let screenShake = 0;
 
@@ -439,6 +440,7 @@
     comboNext: "jab",
     comboWindow: 0,
     queuedPunch: null,
+    blockStartedAt: -10,
   };
 
   // AI opponent boxer in the blue corner
@@ -461,6 +463,10 @@
     strafeDir: 1,
     comboQueue: [],
     blockDuration: 0,
+    counterWindow: 0,
+    counterMax: 0.9,
+    counterReason: "",
+    attackTelegraphHit: false,
   };
 
   function isPunchAction(action) {
@@ -495,12 +501,36 @@
     }
   }
 
+  function spawnCallout(u, v, heightOffset, text, color, scale = 1) {
+    const pos = ringToScreen(u, v);
+    callouts.push({
+      x: pos.x,
+      y: pos.y - heightOffset,
+      vy: -42,
+      text,
+      color,
+      life: 0.82,
+      maxLife: 0.82,
+      scale,
+    });
+  }
+
+  function openCounterWindow(fighter, duration, reason) {
+    fighter.counterWindow = Math.max(fighter.counterWindow, duration);
+    fighter.counterMax = Math.max(fighter.counterWindow, duration);
+    fighter.counterReason = reason;
+  }
+
   function startFighterPunch(fighter, type) {
     fighter.blocking = false;
     fighter.action = type;
     fighter.actionTimer = 0;
     fighter.actionDuration = PUNCH_DURATIONS[type];
     fighter.hitRegistered = false;
+    if (fighter.name === "opponent") {
+      fighter.counterWindow = 0;
+      fighter.attackTelegraphHit = false;
+    }
     playWhooshSound(type !== "jab");
   }
 
@@ -578,6 +608,7 @@
     player.comboNext = "jab";
     player.comboWindow = 0;
     player.queuedPunch = null;
+    player.blockStartedAt = -10;
 
     opponent.u = 0.68;
     opponent.v = 0.56;
@@ -593,9 +624,13 @@
     opponent.attackCooldown = 0.9;
     opponent.comboQueue = [];
     opponent.blockDuration = 0;
+    opponent.counterWindow = 0;
+    opponent.counterMax = 0.9;
+    opponent.counterReason = "";
     opponent.strafeDir = Math.random() < 0.5 ? 1 : -1;
 
     impactSparks.length = 0;
+    callouts.length = 0;
     screenShake = 0;
     updateStanceHud();
   }
@@ -712,6 +747,7 @@
       }
 
       if (key === " " && !event.repeat && !player.blocking && !isPunching()) {
+        player.blockStartedAt = state.time;
         playBlockSound();
       }
 
@@ -773,6 +809,13 @@
       sp.life -= dt;
       if (sp.life <= 0) impactSparks.splice(i, 1);
     }
+    for (let i = callouts.length - 1; i >= 0; i -= 1) {
+      const c = callouts[i];
+      c.y += c.vy * dt;
+      c.vy *= 0.94;
+      c.life -= dt;
+      if (c.life <= 0) callouts.splice(i, 1);
+    }
     if (screenShake > 0) {
       screenShake = Math.max(0, screenShake - dt * 28);
     }
@@ -795,25 +838,64 @@
       const midV = (attacker.v + defender.v) * 0.5;
 
       if (defender.action === "block") {
-        // Blocked hit: blue/white defensive sparks & soft pushback
+        // Check for Perfect Block timing when player raises guard shortly before impact
+        const isPerfect =
+          defender.name === "player" && state.time - player.blockStartedAt <= 0.34;
+
         playBlockSound();
-        spawnImpactSparks(midU, midV, 62, "#7dd3fc", heavy ? 9 : 5);
-        defender.u = Math.max(0.08, Math.min(0.92, defender.u + attacker.facing * (heavy ? 0.032 : 0.018)));
-        screenShake = Math.max(screenShake, heavy ? 3 : 1.5);
+        spawnImpactSparks(midU, midV, 62, isPerfect ? "#34d399" : "#7dd3fc", isPerfect ? 14 : heavy ? 9 : 5);
+        defender.u = Math.max(0.08, Math.min(0.92, defender.u + attacker.facing * (heavy ? 0.028 : 0.016)));
+        screenShake = Math.max(screenShake, isPerfect ? 4.2 : heavy ? 3 : 1.5);
+
+        if (defender.name === "player") {
+          openCounterWindow(opponent, isPerfect ? 1.15 : 0.78, isPerfect ? "PERFECT" : "BLOCKED");
+          spawnCallout(
+            player.u,
+            player.v,
+            96,
+            isPerfect ? "PERFECT BLOCK!" : "BLOCKED!",
+            isPerfect ? "#34d399" : "#7dd3fc",
+            isPerfect ? 1.15 : 0.95
+          );
+          if (isPerfect) {
+            state.score += 15;
+            scoreEl.textContent = String(state.score);
+          }
+          // Brief pause in AI combo so the player can clearly counter
+          opponent.comboQueue = [];
+          opponent.attackCooldown = Math.max(opponent.attackCooldown, 0.75);
+        }
       } else {
-        // Clean hit: bright gold/white sparks, brief stagger reaction, score award
-        playHitSound(heavy);
-        spawnImpactSparks(midU, midV, attacker.action === "uppercut" ? 68 : 60, heavy ? "#fde047" : "#f8fafc", heavy ? 13 : 8);
+        const isCounter = attacker.name === "player" && defender.counterWindow > 0;
+        playHitSound(heavy || isCounter);
+        spawnImpactSparks(
+          midU,
+          midV,
+          attacker.action === "uppercut" ? 68 : 60,
+          isCounter ? "#34d399" : heavy ? "#fde047" : "#f8fafc",
+          isCounter ? 18 : heavy ? 13 : 8
+        );
         defender.action = "hit";
         defender.actionTimer = 0;
-        defender.actionDuration = heavy ? 0.28 : 0.18;
+        defender.actionDuration = isCounter ? 0.38 : heavy ? 0.28 : 0.18;
         defender.blocking = false;
-        defender.u = Math.max(0.08, Math.min(0.92, defender.u + attacker.facing * (heavy ? 0.055 : 0.032)));
-        screenShake = Math.max(screenShake, heavy ? 6.5 : 3.2);
+        defender.u = Math.max(
+          0.08,
+          Math.min(0.92, defender.u + attacker.facing * (isCounter ? 0.072 : heavy ? 0.055 : 0.032))
+        );
+        screenShake = Math.max(screenShake, isCounter ? 8.5 : heavy ? 6.5 : 3.2);
 
         if (attacker.name === "player") {
-          state.score += heavy ? 25 : 10;
+          const pts = isCounter ? (heavy ? 60 : 40) : heavy ? 25 : 10;
+          state.score += pts;
           scoreEl.textContent = String(state.score);
+
+          if (isCounter) {
+            opponent.counterWindow = 0;
+            spawnCallout(opponent.u, opponent.v, 102, `COUNTER! +${pts}`, "#34d399", 1.25);
+          } else if (heavy) {
+            spawnCallout(opponent.u, opponent.v, 94, `+${pts}`, "#fde047", 0.95);
+          }
         }
       }
     }
@@ -931,6 +1013,7 @@
     opponent.attackCooldown = Math.max(0, opponent.attackCooldown - dt);
     opponent.aiTimer -= dt;
     opponent.blockDuration = Math.max(0, opponent.blockDuration - dt);
+    opponent.counterWindow = Math.max(0, opponent.counterWindow - dt);
 
     // Handle active hit stagger
     if (opponent.action === "hit") {
@@ -953,8 +1036,19 @@
       opponent.moving = false;
       applyHitCheck(opponent, player);
 
+      // Whiffed heavy punch opens a visual counter window during recovery
+      const progress = opponent.actionTimer / opponent.actionDuration;
+      if (
+        !opponent.hitRegistered &&
+        opponent.action !== "jab" &&
+        progress > 0.56 &&
+        opponent.counterWindow <= 0
+      ) {
+        openCounterWindow(opponent, 0.72, "WHIFF");
+      }
+
       if (opponent.actionTimer >= opponent.actionDuration) {
-        if (opponent.comboQueue.length > 0 && absU < 0.24 && absV < 0.18) {
+        if (opponent.comboQueue.length > 0 && absU < 0.24 && absV < 0.18 && opponent.counterWindow <= 0) {
           const nextPunch = opponent.comboQueue.shift();
           startFighterPunch(opponent, nextPunch);
         } else {
@@ -1784,6 +1878,195 @@
     }
   }
 
+  function drawTimingBadge(x, y, label, bgColor, borderColor, textColor, pulseScale = 1) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(pulseScale, pulseScale);
+    ctx.font = "800 10.5px system-ui, sans-serif";
+    const padX = 9;
+    const w = ctx.measureText(label).width + padX * 2;
+    const h = 20;
+
+    ctx.fillStyle = bgColor;
+    ctx.strokeStyle = borderColor;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.roundRect(-w / 2, -h / 2, w, h, 999);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = textColor;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, 0, 0.5);
+    ctx.restore();
+  }
+
+  function drawOpponentTimingIndicators() {
+    const pos = ringToScreen(opponent.u, opponent.v);
+    const depthScale = 0.88 + opponent.v * 0.34;
+    const punching = isPunchAction(opponent.action);
+
+    // 1. BLOCK TIMING INDICATOR during opponent wind-up / imminent strike
+    if (punching && opponent.actionDuration > 0 && !opponent.hitRegistered) {
+      const progress = opponent.actionTimer / opponent.actionDuration;
+
+      if (progress <= 0.38) {
+        const urgency = Math.min(1, progress / 0.28);
+        const imminent = progress >= 0.18;
+        const ringColor = imminent ? "#ef4444" : "#fbbf24";
+        const glowColor = imminent ? "rgba(239, 68, 68, 0.35)" : "rgba(251, 191, 36, 0.28)";
+
+        // Position telegraph ring near the attacking side of the opponent
+        const telegraphX = pos.x + opponent.facing * 26 * depthScale;
+        const telegraphY = pos.y - (opponent.action === "uppercut" ? 44 : 62) * depthScale;
+
+        // Outer shrinking timing ring converging to the hit moment
+        const targetRadius = 11 * depthScale;
+        const outerRadius = targetRadius + (1 - urgency) * 32 * depthScale;
+
+        ctx.save();
+        // Soft alert glow behind telegraph
+        const halo = ctx.createRadialGradient(telegraphX, telegraphY, 2, telegraphX, telegraphY, outerRadius + 6);
+        halo.addColorStop(0, glowColor);
+        halo.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(telegraphX, telegraphY, outerRadius + 6, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Target inner ring
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.55)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(telegraphX, telegraphY, targetRadius, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Shrinking timing ring
+        ctx.strokeStyle = ringColor;
+        ctx.lineWidth = imminent ? 3.4 : 2.5;
+        ctx.beginPath();
+        ctx.arc(telegraphX, telegraphY, outerRadius, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Alert "!" spark directly at center
+        ctx.font = `900 ${Math.round(14 * depthScale)}px system-ui, sans-serif`;
+        ctx.fillStyle = ringColor;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("!", telegraphX, telegraphY + 0.5);
+        ctx.restore();
+
+        // Subtle directional chevron toward player when inside threat range
+        const dist = Math.hypot(player.u - opponent.u, player.v - opponent.v);
+        if (dist < 0.28) {
+          const badgeY = pos.y - 102 * depthScale;
+          const pulse = imminent ? 1.04 + Math.sin(state.time * 28) * 0.04 : 1;
+          drawTimingBadge(
+            pos.x,
+            badgeY,
+            imminent ? "BLOCK! [SPACE]" : "INCOMING",
+            imminent ? "rgba(127, 29, 29, 0.9)" : "rgba(120, 53, 15, 0.85)",
+            ringColor,
+            "#fef9c3",
+            pulse
+          );
+
+          // Ground danger highlight under player feet
+          const pPos = ringToScreen(player.u, player.v);
+          const pScale = 0.88 + player.v * 0.34;
+          ctx.save();
+          ctx.strokeStyle = player.action === "block" ? "#34d399" : ringColor;
+          ctx.globalAlpha = imminent ? 0.85 : 0.45;
+          ctx.lineWidth = player.action === "block" ? 3 : 2.2;
+          ctx.beginPath();
+          ctx.ellipse(pPos.x, pPos.y + 3, 28 * pScale, 10.5 * pScale, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+    }
+
+    // 2. COUNTER WINDOW INDICATOR after player blocks or opponent whiffs a heavy attack
+    if (opponent.counterWindow > 0) {
+      const ratio = Math.max(0, Math.min(1, opponent.counterWindow / Math.max(0.01, opponent.counterMax)));
+      const cx = pos.x;
+      const cy = pos.y - 54 * depthScale;
+      const ringRadius = 31 * depthScale;
+      const pulse = 1 + Math.sin(state.time * 18) * 0.05;
+
+      ctx.save();
+      // Glowing emerald ring on the mat beneath open opponent
+      ctx.strokeStyle = `rgba(52, 211, 153, ${0.35 + ratio * 0.45})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.ellipse(pos.x, pos.y + 3, 30 * depthScale, 11 * depthScale, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Radial depleting countdown arc framing the vulnerable opponent
+      ctx.strokeStyle = "rgba(15, 23, 42, 0.5)";
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(cx, cy, ringRadius, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = "#34d399";
+      ctx.lineWidth = 3.5;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.arc(cx, cy, ringRadius, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ratio);
+      ctx.stroke();
+
+      // Subtle crosshair ticks
+      ctx.strokeStyle = "#fde047";
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 4; i += 1) {
+        const angle = (Math.PI / 2) * i + state.time * 1.4;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(angle) * (ringRadius - 6), cy + Math.sin(angle) * (ringRadius - 6));
+        ctx.lineTo(cx + Math.cos(angle) * (ringRadius + 5), cy + Math.sin(angle) * (ringRadius + 5));
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      drawTimingBadge(
+        pos.x,
+        pos.y - 104 * depthScale,
+        "COUNTER! [J / K]",
+        "rgba(6, 78, 59, 0.92)",
+        "#34d399",
+        "#ecfdf5",
+        pulse
+      );
+    }
+  }
+
+  function drawCallouts() {
+    for (const c of callouts) {
+      const alpha = Math.max(0, Math.min(1, (c.life / c.maxLife) * 1.4));
+      const pop = 1 + (1 - c.life / c.maxLife) * 0.12;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(c.x, c.y);
+      ctx.scale(c.scale * pop, c.scale * pop);
+      ctx.font = "900 16px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = "rgba(7, 10, 18, 0.85)";
+      ctx.strokeText(c.text, 0, 0);
+      ctx.fillStyle = c.color;
+      ctx.fillText(c.text, 0, 0);
+      ctx.restore();
+    }
+  }
+
+  function drawTimingLegend() {
+    // Compact, subtle broadcast-style hint pills near bottom corners of canvas during play
+    drawTimingBadge(118, 28, "YELLOW/RED ! = BLOCK [SPACE]", "rgba(15, 23, 42, 0.72)", "rgba(251, 191, 36, 0.55)", "#fef3c7", 1);
+    drawTimingBadge(684, 28, "GREEN RING = COUNTER [J / K]", "rgba(15, 23, 42, 0.72)", "rgba(52, 211, 153, 0.55)", "#d1fae5", 1);
+  }
+
   function drawBoxer(fighter, palette) {
     const pos = ringToScreen(fighter.u, fighter.v);
     const depthScale = 0.88 + fighter.v * 0.34;
@@ -2222,7 +2505,9 @@
         drawBoxer(entry.fighter, entry.palette);
       }
 
+      drawOpponentTimingIndicators();
       drawImpactSparks();
+      drawCallouts();
     }
 
     drawFrontRopesAndPosts();
@@ -2230,6 +2515,10 @@
     drawAtmosphericDust();
     drawRingsideDeskAndForegroundCrowd();
     drawArenaVignette();
+
+    if (state.mode === "playing") {
+      drawTimingLegend();
+    }
 
     ctx.restore();
   }
