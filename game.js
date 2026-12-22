@@ -1,16 +1,31 @@
 (() => {
   "use strict";
 
-  // Logical game resolution
+  // Logical arena resolution
   const GAME_WIDTH = 800;
   const GAME_HEIGHT = 600;
   const MAX_DELTA_TIME = 0.05;
-  const STORAGE_KEY = "neonDriftSettings";
+  const STORAGE_KEY = "ironRingSettings";
 
   const SPEED_PRESETS = {
-    slow: 200,
-    normal: 280,
-    fast: 380,
+    slow: 0.42,
+    normal: 0.62,
+    fast: 0.85,
+  };
+
+  // Ring trapezoid geometry in 2.5D elevated broadcast perspective
+  const RING = {
+    backLeft: 196,
+    backRight: 604,
+    backY: 274,
+    frontLeft: 104,
+    frontRight: 696,
+    frontY: 462,
+    apronHeight: 54,
+    postHeightBack: 76,
+    postHeightFront: 94,
+    ropeRatios: [0.22, 0.44, 0.66, 0.88],
+    ropeColors: ["#2563eb", "#f8fafc", "#f8fafc", "#dc2626"], // Bottom to top
   };
 
   // DOM references
@@ -26,7 +41,7 @@
   const settingsOverlayEl = document.getElementById("settingsOverlay");
   const pauseOverlayEl = document.getElementById("overlay");
 
-  // Menu & modal buttons
+  // Buttons
   const playBtn = document.getElementById("playBtn");
   const howToPlayBtn = document.getElementById("howToPlayBtn");
   const settingsBtn = document.getElementById("settingsBtn");
@@ -42,19 +57,18 @@
   const volumeSlider = document.getElementById("volumeSlider");
   const volumeValue = document.getElementById("volumeValue");
   const difficultySelect = document.getElementById("difficultySelect");
-  const gridToggle = document.getElementById("gridToggle");
+  const effectsToggle = document.getElementById("effectsToggle");
 
-  // Persisted settings
   const defaultSettings = {
     soundEnabled: true,
     volume: 70,
     difficulty: "normal",
-    showGrid: true,
+    effectsEnabled: true,
   };
 
   const settings = loadSettings();
 
-  // Lightweight Web Audio sound effects (no external assets needed)
+  // Lightweight Web Audio sound effects (bell & UI clicks)
   let audioCtx = null;
 
   function ensureAudioContext() {
@@ -74,29 +88,46 @@
     if (!context) return;
 
     const now = context.currentTime;
-    const oscillator = context.createOscillator();
-    const gainNode = context.createGain();
-    const volume = (settings.volume / 100) * gainScale;
+    const osc = context.createOscillator();
+    const gain = context.createGain();
+    const vol = (settings.volume / 100) * gainScale;
 
-    oscillator.type = type;
-    oscillator.frequency.setValueAtTime(freq, now);
-    gainNode.gain.setValueAtTime(volume, now);
-    gainNode.gain.exponentialRampToValueAtTime(0.001, now + duration);
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    gain.gain.setValueAtTime(vol, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
 
-    oscillator.connect(gainNode);
-    gainNode.connect(context.destination);
-
-    oscillator.start(now);
-    oscillator.stop(now + duration);
+    osc.connect(gain);
+    gain.connect(context.destination);
+    osc.start(now);
+    osc.stop(now + duration);
   }
 
   function playClickSound() {
-    playTone(520, 0.07, "triangle", 0.12);
+    playTone(540, 0.06, "triangle", 0.12);
   }
 
-  function playStartSound() {
-    playTone(440, 0.09, "triangle", 0.14);
-    setTimeout(() => playTone(660, 0.14, "sine", 0.14), 70);
+  // Classic boxing ring bell chime on game start
+  function playBellSound() {
+    if (!settings.soundEnabled || settings.volume <= 0) return;
+    const context = ensureAudioContext();
+    if (!context) return;
+
+    const now = context.currentTime;
+    const freqs = [1180, 2340, 3120];
+    freqs.forEach((f, idx) => {
+      const osc = context.createOscillator();
+      const gain = context.createGain();
+      const vol = ((settings.volume / 100) * 0.16) / (idx + 1);
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(f, now);
+      gain.gain.setValueAtTime(vol, now);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.9 - idx * 0.18);
+      osc.connect(gain);
+      gain.connect(context.destination);
+      osc.start(now);
+      osc.stop(now + 0.95);
+    });
   }
 
   function loadSettings() {
@@ -113,9 +144,142 @@
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
     } catch {
-      // Ignore storage errors (e.g., private browsing restrictions)
+      // Ignore storage errors
     }
   }
+
+  // Deterministic pseudo-random helper so crowd layout stays stable across frames
+  function seededRandom(seed) {
+    const x = Math.sin(seed * 127.1 + 311.7) * 43758.5453123;
+    return x - Math.floor(x);
+  }
+
+  // Map normalized ring coordinates (u, v in [0, 1]) to screen pixels
+  function ringToScreen(u, v) {
+    const leftX = RING.backLeft + (RING.frontLeft - RING.backLeft) * v;
+    const rightX = RING.backRight + (RING.frontRight - RING.backRight) * v;
+    return {
+      x: leftX + (rightX - leftX) * u,
+      y: RING.backY + (RING.frontY - RING.backY) * v,
+    };
+  }
+
+  function postHeightAt(v) {
+    return RING.postHeightBack + (RING.postHeightFront - RING.postHeightBack) * v;
+  }
+
+  // Generate tiered audience spectators once
+  function createAudience() {
+    const spectators = [];
+    const shirtPalette = [
+      "#1f2937", "#334155", "#7f1d1d", "#1e3a8a", "#3f3f46",
+      "#4c1d95", "#0f766e", "#78350f", "#27272a", "#991b1b",
+      "#1d4ed8", "#52525b", "#374151",
+    ];
+    const skinPalette = ["#f1c27d", "#e0ac69", "#c68642", "#8d5524", "#ffdbac", "#b57c52"];
+    let seed = 1;
+
+    // Upper bowl rows (behind LED ribbon)
+    for (let row = 0; row < 5; row += 1) {
+      const y = 92 + row * 15;
+      const scale = 0.56 + row * 0.04;
+      const count = 48 + row * 2;
+      for (let i = 0; i < count; i += 1) {
+        const r = seededRandom(seed++);
+        const x = (i / (count - 1)) * (GAME_WIDTH + 20) - 10 + (r - 0.5) * 10;
+        spectators.push({
+          layer: "upper",
+          x,
+          y: y + (seededRandom(seed++) - 0.5) * 4,
+          scale,
+          shirt: shirtPalette[Math.floor(seededRandom(seed++) * shirtPalette.length)],
+          skin: skinPalette[Math.floor(seededRandom(seed++) * skinPalette.length)],
+          phase: seededRandom(seed++) * Math.PI * 2,
+          swayAmp: 0.7 + seededRandom(seed++) * 1.1,
+          dim: 0.58 - (4 - row) * 0.08,
+        });
+      }
+    }
+
+    // Lower bowl back rows (below LED ribbon, behind ring)
+    for (let row = 0; row < 4; row += 1) {
+      const y = 198 + row * 19;
+      const scale = 0.78 + row * 0.07;
+      const count = 38;
+      for (let i = 0; i < count; i += 1) {
+        const x = (i / (count - 1)) * (GAME_WIDTH + 16) - 8 + (seededRandom(seed++) - 0.5) * 9;
+        spectators.push({
+          layer: "lower",
+          x,
+          y: y + (seededRandom(seed++) - 0.5) * 4,
+          scale,
+          shirt: shirtPalette[Math.floor(seededRandom(seed++) * shirtPalette.length)],
+          skin: skinPalette[Math.floor(seededRandom(seed++) * skinPalette.length)],
+          phase: seededRandom(seed++) * Math.PI * 2,
+          swayAmp: 1.0 + seededRandom(seed++) * 1.5,
+          dim: 0.28 - row * 0.04,
+        });
+      }
+    }
+
+    // Left and right ringside wings alongside the ring apron
+    for (let row = 0; row < 6; row += 1) {
+      const v = row / 5;
+      const y = 278 + v * 238;
+      const scale = 0.92 + v * 0.22;
+      const leftEdge = RING.backLeft + (RING.frontLeft - RING.backLeft) * v;
+      const rightEdge = RING.backRight + (RING.frontRight - RING.backRight) * v;
+
+      // Left side crowd
+      for (let x = 8; x < leftEdge - 28; x += 22) {
+        spectators.push({
+          layer: "wings",
+          x: x + (seededRandom(seed++) - 0.5) * 8,
+          y: y + (seededRandom(seed++) - 0.5) * 8,
+          scale,
+          shirt: shirtPalette[Math.floor(seededRandom(seed++) * shirtPalette.length)],
+          skin: skinPalette[Math.floor(seededRandom(seed++) * skinPalette.length)],
+          phase: seededRandom(seed++) * Math.PI * 2,
+          swayAmp: 1.2 + seededRandom(seed++) * 1.5,
+          dim: 0.22,
+        });
+      }
+
+      // Right side crowd
+      for (let x = rightEdge + 30; x < GAME_WIDTH - 4; x += 22) {
+        spectators.push({
+          layer: "wings",
+          x: x + (seededRandom(seed++) - 0.5) * 8,
+          y: y + (seededRandom(seed++) - 0.5) * 8,
+          scale,
+          shirt: shirtPalette[Math.floor(seededRandom(seed++) * shirtPalette.length)],
+          skin: skinPalette[Math.floor(seededRandom(seed++) * skinPalette.length)],
+          phase: seededRandom(seed++) * Math.PI * 2,
+          swayAmp: 1.2 + seededRandom(seed++) * 1.5,
+          dim: 0.22,
+        });
+      }
+    }
+
+    return spectators;
+  }
+
+  // Generate subtle floating dust/haze motes inside the light beams
+  function createDustMotes() {
+    return Array.from({ length: 48 }, (_, i) => ({
+      x: 130 + seededRandom(i * 11 + 3) * 540,
+      y: 60 + seededRandom(i * 17 + 9) * 390,
+      radius: 0.9 + seededRandom(i * 23 + 5) * 1.8,
+      vx: (seededRandom(i * 29 + 7) - 0.5) * 16,
+      vy: 6 + seededRandom(i * 31 + 2) * 14,
+      alpha: 0.14 + seededRandom(i * 37 + 1) * 0.26,
+    }));
+  }
+
+  const audience = createAudience();
+  const dustMotes = createDustMotes();
+  const flashes = [];
+  let flashTimer = 0.25;
 
   // Input tracking
   const keys = new Set();
@@ -133,26 +297,15 @@
     time: 0,
   };
 
-  // Starter player entity
+  // Player boxer positioned in normalized ring coordinates (u, v in [0, 1])
   const player = {
-    x: GAME_WIDTH / 2 - 20,
-    y: GAME_HEIGHT / 2 - 20,
-    width: 40,
-    height: 40,
+    u: 0.5,
+    v: 0.58,
     speed: SPEED_PRESETS[settings.difficulty] || SPEED_PRESETS.normal,
-    color: "#38bdf8",
+    facing: 1,
+    bobPhase: 0,
+    moving: false,
   };
-
-  // Ambient floating particles for an attractive live menu & arena background
-  const particles = Array.from({ length: 42 }, (_, i) => ({
-    x: (i * 97) % GAME_WIDTH,
-    y: (i * 61) % GAME_HEIGHT,
-    radius: 1.5 + (i % 3),
-    speedY: 16 + (i % 5) * 9,
-    speedX: ((i % 2 === 0 ? 1 : -1) * (4 + (i % 3) * 3)),
-    alpha: 0.18 + (i % 4) * 0.12,
-    hue: i % 3 === 0 ? "#c084fc" : "#38bdf8",
-  }));
 
   function setupCanvas() {
     const dpr = Math.max(1, window.devicePixelRatio || 1);
@@ -165,21 +318,23 @@
     state.mode = nextMode;
     if (nextMode !== "playing") {
       keys.clear();
+      player.moving = false;
     }
     updateHud();
     updateOverlays();
   }
 
   function startGame() {
-    playStartSound();
+    playBellSound();
     resetPlayerPosition();
     state.score = 0;
     setMode("playing");
   }
 
   function resetPlayerPosition() {
-    player.x = GAME_WIDTH / 2 - player.width / 2;
-    player.y = GAME_HEIGHT / 2 - player.height / 2;
+    player.u = 0.5;
+    player.v = 0.58;
+    player.facing = 1;
   }
 
   function resetGame() {
@@ -206,9 +361,7 @@
     settings.soundEnabled = !settings.soundEnabled;
     saveSettings();
     syncSoundUI();
-    if (settings.soundEnabled) {
-      playClickSound();
-    }
+    if (settings.soundEnabled) playClickSound();
   }
 
   function syncSoundUI() {
@@ -221,10 +374,8 @@
     hudSoundBtn.title = on ? "Mute sound" : "Unmute sound";
 
     for (const btn of [menuSoundBtn, hudSoundBtn]) {
-      const iconOn = btn.querySelector(".icon-sound-on");
-      const iconOff = btn.querySelector(".icon-sound-off");
-      iconOn.classList.toggle("hidden", !on);
-      iconOff.classList.toggle("hidden", on);
+      btn.querySelector(".icon-sound-on").classList.toggle("hidden", !on);
+      btn.querySelector(".icon-sound-off").classList.toggle("hidden", on);
     }
   }
 
@@ -232,7 +383,7 @@
     volumeSlider.value = String(settings.volume);
     volumeValue.textContent = `${settings.volume}%`;
     difficultySelect.value = settings.difficulty;
-    gridToggle.checked = settings.showGrid;
+    effectsToggle.checked = settings.effectsEnabled;
     player.speed = SPEED_PRESETS[settings.difficulty] || SPEED_PRESETS.normal;
     syncSoundUI();
   }
@@ -240,15 +391,14 @@
   function updateHud() {
     scoreEl.textContent = String(state.score);
     fpsEl.textContent = String(state.fps);
-
-    const statusLabels = {
-      menu: "Menu",
+    const labels = {
+      menu: "Arena",
       howtoplay: "Help",
       settings: "Settings",
-      playing: "Running",
+      playing: "In Ring",
       paused: "Paused",
     };
-    statusEl.textContent = statusLabels[state.mode] || "Menu";
+    statusEl.textContent = labels[state.mode] || "Arena";
   }
 
   function updateOverlays() {
@@ -264,7 +414,7 @@
     const isPaused = state.mode === "paused";
 
     if (key === "escape" && !event.repeat) {
-      if (state.mode === "howtoplay" || state.mode === "settings" || isPlaying || isPaused) {
+      if (state.mode !== "menu") {
         playClickSound();
         setMode("menu");
       }
@@ -299,17 +449,40 @@
     keys.clear();
   }
 
-  function updateParticles(dt) {
-    for (const p of particles) {
-      p.x += p.speedX * dt;
-      p.y += p.speedY * dt;
-
-      if (p.y > GAME_HEIGHT + 8) {
-        p.y = -8;
-        p.x = Math.random() * GAME_WIDTH;
+  function updateFlashes(dt) {
+    if (settings.effectsEnabled) {
+      flashTimer -= dt;
+      if (flashTimer <= 0) {
+        flashTimer = 0.08 + Math.random() * 0.24;
+        if (audience.length > 0) {
+          const seat = audience[Math.floor(Math.random() * audience.length)];
+          flashes.push({
+            x: seat.x,
+            y: seat.y - 6 * seat.scale,
+            life: 0.28 + Math.random() * 0.14,
+            maxLife: 0.42,
+            size: 8 + Math.random() * 14,
+          });
+        }
       }
-      if (p.x < -8) p.x = GAME_WIDTH + 8;
-      if (p.x > GAME_WIDTH + 8) p.x = -8;
+    }
+
+    for (let i = flashes.length - 1; i >= 0; i -= 1) {
+      flashes[i].life -= dt;
+      if (flashes[i].life <= 0) flashes.splice(i, 1);
+    }
+  }
+
+  function updateDust(dt) {
+    for (const m of dustMotes) {
+      m.x += m.vx * dt;
+      m.y += m.vy * dt;
+      if (m.y > 460) {
+        m.y = 55;
+        m.x = 140 + Math.random() * 520;
+      }
+      if (m.x < 100) m.x = 700;
+      if (m.x > 700) m.x = 100;
     }
   }
 
@@ -322,109 +495,787 @@
     if (keys.has("arrowup") || keys.has("w")) moveY -= 1;
     if (keys.has("arrowdown") || keys.has("s")) moveY += 1;
 
-    if (moveX !== 0 && moveY !== 0) {
-      const length = Math.hypot(moveX, moveY);
-      moveX /= length;
-      moveY /= length;
+    player.moving = moveX !== 0 || moveY !== 0;
+
+    if (player.moving) {
+      const len = Math.hypot(moveX, moveY);
+      moveX /= len;
+      moveY /= len;
+
+      if (moveX !== 0) player.facing = moveX > 0 ? 1 : -1;
+
+      player.u += moveX * player.speed * dt;
+      player.v += moveY * player.speed * 1.15 * dt;
+      player.bobPhase += dt * 13;
+    } else {
+      player.bobPhase += dt * 3.5;
     }
 
-    player.x += moveX * player.speed * dt;
-    player.y += moveY * player.speed * dt;
-
-    player.x = Math.max(0, Math.min(GAME_WIDTH - player.width, player.x));
-    player.y = Math.max(0, Math.min(GAME_HEIGHT - player.height, player.y));
+    // Clamp cleanly inside the ropes
+    player.u = Math.max(0.08, Math.min(0.92, player.u));
+    player.v = Math.max(0.1, Math.min(0.9, player.v));
   }
 
   function update(dt) {
     state.time += dt;
-
     if (state.mode !== "paused") {
-      updateParticles(dt);
+      updateFlashes(dt);
+      updateDust(dt);
     }
-
     if (state.mode === "playing") {
       updatePlayer(dt);
     }
   }
 
-  function drawBackground() {
-    const gradient = ctx.createLinearGradient(0, 0, 0, GAME_HEIGHT);
-    gradient.addColorStop(0, "#080f1f");
-    gradient.addColorStop(1, "#0b1120");
-    ctx.fillStyle = gradient;
+  // ===== Arena Drawing Layers =====
+
+  function drawArenaShell() {
+    // Deep stadium ceiling & bowl backdrop
+    const bg = ctx.createLinearGradient(0, 0, 0, GAME_HEIGHT);
+    bg.addColorStop(0, "#05070d");
+    bg.addColorStop(0.28, "#0c111d");
+    bg.addColorStop(0.55, "#090d16");
+    bg.addColorStop(1, "#05060b");
+    ctx.fillStyle = bg;
     ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
 
-    // Subtle moving ambient glow
-    const glowX = GAME_WIDTH * 0.5 + Math.sin(state.time * 0.6) * 140;
-    const glowY = GAME_HEIGHT * 0.4 + Math.cos(state.time * 0.45) * 60;
-    const radial = ctx.createRadialGradient(glowX, glowY, 20, glowX, glowY, 280);
-    radial.addColorStop(0, "rgba(56, 189, 248, 0.14)");
-    radial.addColorStop(1, "rgba(56, 189, 248, 0)");
-    ctx.fillStyle = radial;
+    // Subtle colored stadium wash (red corner left, blue corner right)
+    const redWash = ctx.createRadialGradient(130, 260, 10, 130, 260, 290);
+    redWash.addColorStop(0, "rgba(220, 38, 38, 0.16)");
+    redWash.addColorStop(1, "rgba(220, 38, 38, 0)");
+    ctx.fillStyle = redWash;
     ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
-  }
 
-  function drawGrid(spacing = 40) {
-    if (!settings.showGrid) return;
+    const blueWash = ctx.createRadialGradient(670, 260, 10, 670, 260, 290);
+    blueWash.addColorStop(0, "rgba(37, 99, 235, 0.18)");
+    blueWash.addColorStop(1, "rgba(37, 99, 235, 0)");
+    ctx.fillStyle = blueWash;
+    ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
 
+    // Rafter crossbars
     ctx.strokeStyle = "rgba(148, 163, 184, 0.08)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-
-    for (let x = spacing; x < GAME_WIDTH; x += spacing) {
+    ctx.lineWidth = 2;
+    for (let x = 0; x <= GAME_WIDTH; x += 100) {
+      ctx.beginPath();
       ctx.moveTo(x, 0);
-      ctx.lineTo(x, GAME_HEIGHT);
+      ctx.lineTo(x + (x - GAME_WIDTH / 2) * 0.12, 92);
+      ctx.stroke();
     }
 
-    for (let y = spacing; y < GAME_HEIGHT; y += spacing) {
-      ctx.moveTo(0, y);
-      ctx.lineTo(GAME_WIDTH, y);
+    // Tiered seating band dividers
+    ctx.fillStyle = "#080b14";
+    ctx.fillRect(0, 82, GAME_WIDTH, 188);
+    for (let row = 0; row < 5; row += 1) {
+      ctx.fillStyle = row % 2 === 0 ? "rgba(255,255,255,0.015)" : "rgba(0,0,0,0.18)";
+      ctx.fillRect(0, 86 + row * 15, GAME_WIDTH, 14);
     }
-
-    ctx.stroke();
   }
 
-  function drawParticles() {
-    for (const p of particles) {
+  function drawLedRibbon() {
+    const y = 166;
+    const h = 20;
+
+    // Dark LED casing
+    ctx.fillStyle = "#05070c";
+    ctx.fillRect(0, y, GAME_WIDTH, h);
+
+    // Glowing gold/crimson trim lines
+    ctx.fillStyle = "rgba(251, 191, 36, 0.55)";
+    ctx.fillRect(0, y, GAME_WIDTH, 1.5);
+    ctx.fillRect(0, y + h - 1.5, GAME_WIDTH, 1.5);
+
+    // Subtle colored banner sweep
+    const ribbonGrad = ctx.createLinearGradient(0, y, GAME_WIDTH, y);
+    ribbonGrad.addColorStop(0, "rgba(220, 38, 38, 0.28)");
+    ribbonGrad.addColorStop(0.5, "rgba(251, 191, 36, 0.16)");
+    ribbonGrad.addColorStop(1, "rgba(37, 99, 235, 0.28)");
+    ctx.fillStyle = ribbonGrad;
+    ctx.fillRect(0, y + 1.5, GAME_WIDTH, h - 3);
+
+    // Scrolling ticker text
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, y, GAME_WIDTH, h);
+    ctx.clip();
+
+    const text = "★  IRON RING CHAMPIONSHIP  •  LIVE ARENA  •  WORLD TITLE BOUT  •  ";
+    ctx.font = "700 10.5px system-ui, sans-serif";
+    ctx.fillStyle = "rgba(254, 243, 199, 0.78)";
+    ctx.textBaseline = "middle";
+    const textWidth = ctx.measureText(text).width;
+    const offset = (state.time * 28) % textWidth;
+    for (let x = -offset; x < GAME_WIDTH + textWidth; x += textWidth) {
+      ctx.fillText(text, x, y + h / 2 + 0.5);
+    }
+    ctx.restore();
+  }
+
+  function drawSpectator(s) {
+    const sway = Math.sin(state.time * 1.9 + s.phase) * s.swayAmp;
+    const bob = Math.abs(Math.cos(state.time * 2.4 + s.phase)) * 0.9;
+    const sx = s.x + sway;
+    const sy = s.y - bob;
+    const sc = s.scale;
+
+    ctx.save();
+    ctx.translate(sx, sy);
+
+    // Shoulders / torso
+    ctx.fillStyle = s.shirt;
+    ctx.beginPath();
+    ctx.roundRect(-8.5 * sc, -2 * sc, 17 * sc, 15 * sc, 5 * sc);
+    ctx.fill();
+
+    // Head
+    ctx.fillStyle = s.skin;
+    ctx.beginPath();
+    ctx.arc(0, -6.5 * sc, 4.4 * sc, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Depth atmospheric darkening
+    ctx.fillStyle = `rgba(6, 9, 18, ${s.dim})`;
+    ctx.beginPath();
+    ctx.roundRect(-9 * sc, -12 * sc, 18 * sc, 26 * sc, 5 * sc);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawAudienceLayer(layerName) {
+    for (const s of audience) {
+      if (s.layer === layerName) drawSpectator(s);
+    }
+  }
+
+  function drawCameraFlashes() {
+    if (!settings.effectsEnabled) return;
+    for (const f of flashes) {
+      const alpha = Math.pow(f.life / f.maxLife, 1.5);
       ctx.save();
-      ctx.globalAlpha = p.alpha;
-      ctx.fillStyle = p.hue;
+      ctx.translate(f.x, f.y);
+
+      const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, f.size);
+      glow.addColorStop(0, `rgba(255, 255, 255, ${alpha})`);
+      glow.addColorStop(0.35, `rgba(224, 242, 254, ${alpha * 0.55})`);
+      glow.addColorStop(1, "rgba(255, 255, 255, 0)");
+      ctx.fillStyle = glow;
       ctx.beginPath();
-      ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+      ctx.arc(0, 0, f.size, 0, Math.PI * 2);
       ctx.fill();
+
+      // Star glint cross
+      ctx.strokeStyle = `rgba(255, 255, 255, ${alpha * 0.9})`;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(-f.size * 0.75, 0);
+      ctx.lineTo(f.size * 0.75, 0);
+      ctx.moveTo(0, -f.size * 0.75);
+      ctx.lineTo(0, f.size * 0.75);
+      ctx.stroke();
+
       ctx.restore();
     }
   }
 
-  function drawPlayer() {
+  function drawArenaFloor() {
+    const floorGrad = ctx.createLinearGradient(0, 265, 0, GAME_HEIGHT);
+    floorGrad.addColorStop(0, "#0b0e17");
+    floorGrad.addColorStop(0.55, "#0d111b");
+    floorGrad.addColorStop(1, "#07090f");
+    ctx.fillStyle = floorGrad;
+    ctx.fillRect(0, 268, GAME_WIDTH, GAME_HEIGHT - 268);
+
+    // Subtle soft spotlight spill on the arena floor around the ring
+    const floorGlow = ctx.createRadialGradient(400, 440, 120, 400, 440, 420);
+    floorGlow.addColorStop(0, "rgba(251, 191, 36, 0.08)");
+    floorGlow.addColorStop(0.5, "rgba(226, 232, 240, 0.04)");
+    floorGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = floorGlow;
+    ctx.fillRect(0, 268, GAME_WIDTH, GAME_HEIGHT - 268);
+  }
+
+  function drawRingApronAndShadow() {
+    // Contact shadow below raised ring platform
+    ctx.fillStyle = "rgba(0, 0, 0, 0.65)";
+    ctx.beginPath();
+    ctx.ellipse(400, RING.frontY + RING.apronHeight + 6, 332, 22, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Side aprons (subtle depth)
+    ctx.fillStyle = "#0e1526";
+    ctx.beginPath();
+    ctx.moveTo(RING.backLeft, RING.backY);
+    ctx.lineTo(RING.frontLeft, RING.frontY);
+    ctx.lineTo(RING.frontLeft, RING.frontY + RING.apronHeight);
+    ctx.lineTo(RING.backLeft, RING.backY + RING.apronHeight * 0.65);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(RING.backRight, RING.backY);
+    ctx.lineTo(RING.frontRight, RING.frontY);
+    ctx.lineTo(RING.frontRight, RING.frontY + RING.apronHeight);
+    ctx.lineTo(RING.backRight, RING.backY + RING.apronHeight * 0.65);
+    ctx.closePath();
+    ctx.fill();
+
+    // Front apron banner
+    const apronGrad = ctx.createLinearGradient(RING.frontLeft, RING.frontY, RING.frontRight, RING.frontY);
+    apronGrad.addColorStop(0, "#1e1b2e");
+    apronGrad.addColorStop(0.2, "#111827");
+    apronGrad.addColorStop(0.5, "#172033");
+    apronGrad.addColorStop(0.8, "#111827");
+    apronGrad.addColorStop(1, "#172554");
+
+    ctx.fillStyle = apronGrad;
+    ctx.fillRect(RING.frontLeft, RING.frontY, RING.frontRight - RING.frontLeft, RING.apronHeight);
+
+    // Gold horizontal trim bars on apron
+    ctx.fillStyle = "#d97706";
+    ctx.fillRect(RING.frontLeft, RING.frontY, RING.frontRight - RING.frontLeft, 3);
+    ctx.fillStyle = "rgba(251, 191, 36, 0.7)";
+    ctx.fillRect(RING.frontLeft, RING.frontY + RING.apronHeight - 3, RING.frontRight - RING.frontLeft, 3);
+
+    // Corner color panels on apron
+    ctx.fillStyle = "#b91c1c";
+    ctx.fillRect(RING.frontLeft, RING.frontY + 3, 28, RING.apronHeight - 6);
+    ctx.fillStyle = "#1d4ed8";
+    ctx.fillRect(RING.frontRight - 28, RING.frontY + 3, 28, RING.apronHeight - 6);
+
+    // Championship apron branding
     ctx.save();
-    ctx.shadowColor = "rgba(56, 189, 248, 0.65)";
-    ctx.shadowBlur = 16;
-    ctx.fillStyle = player.color;
-    ctx.fillRect(player.x, player.y, player.width, player.height);
+    ctx.font = "900 22px system-ui, sans-serif";
+    ctx.fillStyle = "rgba(254, 243, 199, 0.88)";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("IRON RING", GAME_WIDTH / 2, RING.frontY + RING.apronHeight / 2 - 4);
+    ctx.font = "600 9.5px system-ui, sans-serif";
+    ctx.fillStyle = "rgba(251, 191, 36, 0.85)";
+    ctx.fillText("CHAMPIONSHIP BOXING", GAME_WIDTH / 2, RING.frontY + RING.apronHeight / 2 + 13);
     ctx.restore();
 
-    ctx.strokeStyle = "#e0f2fe";
+    // Small ringside stairs left & right
+    drawRingSteps(RING.frontLeft - 14, RING.frontY + 26, -1);
+    drawRingSteps(RING.frontRight + 14, RING.frontY + 26, 1);
+  }
+
+  function drawRingSteps(x, y, dir) {
+    ctx.fillStyle = "#334155";
+    for (let i = 0; i < 3; i += 1) {
+      const w = 18;
+      const sx = dir < 0 ? x - (i + 1) * 9 : x + i * 9;
+      ctx.fillRect(sx, y + i * 10, w, 7);
+      ctx.fillStyle = i % 2 === 0 ? "#475569" : "#1e293b";
+    }
+  }
+
+  function drawRingCanvasMat() {
+    // Base trapezoid mat with overhead spotlight gradient
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(RING.backLeft, RING.backY);
+    ctx.lineTo(RING.backRight, RING.backY);
+    ctx.lineTo(RING.frontRight, RING.frontY);
+    ctx.lineTo(RING.frontLeft, RING.frontY);
+    ctx.closePath();
+    ctx.clip();
+
+    const matGrad = ctx.createRadialGradient(400, 355, 25, 400, 365, 315);
+    matGrad.addColorStop(0, "#f1f5f9");
+    matGrad.addColorStop(0.55, "#cbd5e1");
+    matGrad.addColorStop(0.85, "#94a3b8");
+    matGrad.addColorStop(1, "#64748b");
+    ctx.fillStyle = matGrad;
+    ctx.fillRect(RING.frontLeft - 10, RING.backY - 10, RING.frontRight - RING.frontLeft + 20, RING.frontY - RING.backY + 20);
+
+    // Subtle canvas weave lines
+    ctx.strokeStyle = "rgba(15, 23, 42, 0.045)";
+    ctx.lineWidth = 1;
+    for (let i = 0; i <= 16; i += 1) {
+      const t = i / 16;
+      const pTop = ringToScreen(t, 0);
+      const pBot = ringToScreen(t, 1);
+      ctx.beginPath();
+      ctx.moveTo(pTop.x, pTop.y);
+      ctx.lineTo(pBot.x, pBot.y);
+      ctx.stroke();
+
+      const pLeft = ringToScreen(0, t);
+      const pRight = ringToScreen(1, t);
+      ctx.beginPath();
+      ctx.moveTo(pLeft.x, pLeft.y);
+      ctx.lineTo(pRight.x, pRight.y);
+      ctx.stroke();
+    }
+
+    // Inner painted championship boundary stripe
+    const inset = 0.06;
+    const c1 = ringToScreen(inset, inset);
+    const c2 = ringToScreen(1 - inset, inset);
+    const c3 = ringToScreen(1 - inset, 1 - inset);
+    const c4 = ringToScreen(inset, 1 - inset);
+    ctx.strokeStyle = "rgba(30, 41, 59, 0.35)";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(c1.x, c1.y);
+    ctx.lineTo(c2.x, c2.y);
+    ctx.lineTo(c3.x, c3.y);
+    ctx.lineTo(c4.x, c4.y);
+    ctx.closePath();
+    ctx.stroke();
+
+    // Red & blue corner mat wedges
+    ctx.fillStyle = "rgba(220, 38, 38, 0.42)";
+    ctx.beginPath();
+    let p = ringToScreen(0, 0.68);
+    ctx.moveTo(p.x, p.y);
+    p = ringToScreen(0.18, 1);
+    ctx.lineTo(p.x, p.y);
+    p = ringToScreen(0, 1);
+    ctx.lineTo(p.x, p.y);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = "rgba(37, 99, 235, 0.42)";
+    ctx.beginPath();
+    p = ringToScreen(1, 0.68);
+    ctx.moveTo(p.x, p.y);
+    p = ringToScreen(0.82, 1);
+    ctx.lineTo(p.x, p.y);
+    p = ringToScreen(1, 1);
+    ctx.lineTo(p.x, p.y);
+    ctx.closePath();
+    ctx.fill();
+
+    // Center championship ring emblem (perspective ellipse)
+    const center = ringToScreen(0.5, 0.52);
+    ctx.save();
+    ctx.translate(center.x, center.y);
+    ctx.scale(1, 0.46);
+
+    ctx.strokeStyle = "rgba(15, 23, 42, 0.25)";
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(0, 0, 92, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = "rgba(15, 23, 42, 0.1)";
+    ctx.beginPath();
+    ctx.arc(0, 0, 74, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = "rgba(217, 119, 6, 0.48)";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(0, 0, 74, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.font = "900 32px system-ui, sans-serif";
+    ctx.fillStyle = "rgba(15, 23, 42, 0.24)";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("IRON RING", 0, 0);
+    ctx.restore();
+
+    ctx.restore();
+
+    // Crisp mat edge border
+    ctx.strokeStyle = "#334155";
     ctx.lineWidth = 2;
-    ctx.strokeRect(player.x, player.y, player.width, player.height);
+    ctx.beginPath();
+    ctx.moveTo(RING.backLeft, RING.backY);
+    ctx.lineTo(RING.backRight, RING.backY);
+    ctx.lineTo(RING.frontRight, RING.frontY);
+    ctx.lineTo(RING.frontLeft, RING.frontY);
+    ctx.closePath();
+    ctx.stroke();
+  }
+
+  function drawCornerPost(u, v, color) {
+    const base = ringToScreen(u, v);
+    const h = postHeightAt(v);
+    const thickness = v > 0.5 ? 14 : 11;
+
+    // Metallic pole
+    const poleGrad = ctx.createLinearGradient(base.x - thickness / 2, 0, base.x + thickness / 2, 0);
+    poleGrad.addColorStop(0, "#1e293b");
+    poleGrad.addColorStop(0.45, "#94a3b8");
+    poleGrad.addColorStop(1, "#0f172a");
+    ctx.fillStyle = poleGrad;
+    ctx.fillRect(base.x - thickness / 2, base.y - h - 8, thickness, h + 10);
+
+    // Padded corner cushion facing inward
+    const padColor = color === "red" ? "#dc2626" : color === "blue" ? "#2563eb" : "#e2e8f0";
+    const padShadow = color === "red" ? "#7f1d1d" : color === "blue" ? "#1e3a8a" : "#94a3b8";
+    const padW = v > 0.5 ? 18 : 14;
+    const padH = h * 0.86;
+    const padGrad = ctx.createLinearGradient(base.x - padW / 2, 0, base.x + padW / 2, 0);
+    padGrad.addColorStop(0, padShadow);
+    padGrad.addColorStop(0.45, padColor);
+    padGrad.addColorStop(1, padShadow);
+
+    ctx.fillStyle = padGrad;
+    ctx.beginPath();
+    ctx.roundRect(base.x - padW / 2, base.y - h + 4, padW, padH, 4);
+    ctx.fill();
+
+    // Post cap highlight
+    ctx.fillStyle = "#e2e8f0";
+    ctx.beginPath();
+    ctx.ellipse(base.x, base.y - h - 8, thickness * 0.58, 3.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function drawRopeSegment(p1, p2, yOffset1, yOffset2, color, width, sag = 2.5) {
+    const startX = p1.x;
+    const startY = p1.y - yOffset1;
+    const endX = p2.x;
+    const endY = p2.y - yOffset2;
+    const midX = (startX + endX) / 2;
+    const midY = (startY + endY) / 2 + sag;
+
+    // Dark outer outline for depth separation
+    ctx.strokeStyle = "rgba(15, 23, 42, 0.72)";
+    ctx.lineWidth = width + 2.4;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(startX, startY);
+    ctx.quadraticCurveTo(midX, midY, endX, endY);
+    ctx.stroke();
+
+    // Main rope color
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.moveTo(startX, startY);
+    ctx.quadraticCurveTo(midX, midY, endX, endY);
+    ctx.stroke();
+
+    // Specular highlight along top edge of rope
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
+    ctx.lineWidth = Math.max(1, width * 0.28);
+    ctx.beginPath();
+    ctx.moveTo(startX, startY - width * 0.22);
+    ctx.quadraticCurveTo(midX, midY - width * 0.22, endX, endY - width * 0.22);
+    ctx.stroke();
+  }
+
+  function drawBackAndSideRopes() {
+    const bl = ringToScreen(0, 0);
+    const br = ringToScreen(1, 0);
+    const fl = ringToScreen(0, 1);
+    const fr = ringToScreen(1, 1);
+
+    // Back corner posts behind ropes
+    drawCornerPost(0, 0, "white");
+    drawCornerPost(1, 0, "white");
+
+    for (let i = 0; i < RING.ropeRatios.length; i += 1) {
+      const ratio = RING.ropeRatios[i];
+      const color = RING.ropeColors[i];
+      const hBack = postHeightAt(0) * ratio;
+      const hFront = postHeightAt(1) * ratio;
+
+      // Back rope
+      drawRopeSegment(bl, br, hBack, hBack, color, 4.2, 2.2);
+      // Left & Right side ropes tapering into foreground
+      drawRopeSegment(bl, fl, hBack, hFront, color, 4.6, 2.5);
+      drawRopeSegment(br, fr, hBack, hFront, color, 4.6, 2.5);
+    }
+
+    // Center white vertical rope spacers on back & side ropes
+    drawRopeSpacer(ringToScreen(0.33, 0), 0, 2.5);
+    drawRopeSpacer(ringToScreen(0.67, 0), 0, 2.5);
+    drawRopeSpacer(ringToScreen(0, 0.5), 0.5, 2.5);
+    drawRopeSpacer(ringToScreen(1, 0.5), 0.5, 2.5);
+  }
+
+  function drawRopeSpacer(pos, v, width) {
+    const hTop = postHeightAt(v) * RING.ropeRatios[3];
+    const hBot = postHeightAt(v) * RING.ropeRatios[0];
+    ctx.strokeStyle = "rgba(248, 250, 252, 0.65)";
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.moveTo(pos.x, pos.y - hTop);
+    ctx.lineTo(pos.x, pos.y - hBot);
+    ctx.stroke();
+  }
+
+  function drawFrontRopesAndPosts() {
+    const fl = ringToScreen(0, 1);
+    const fr = ringToScreen(1, 1);
+
+    ctx.save();
+    // Slight translucency on front ropes so fighters inside remain crisp & readable
+    ctx.globalAlpha = 0.88;
+    for (let i = 0; i < RING.ropeRatios.length; i += 1) {
+      const ratio = RING.ropeRatios[i];
+      const color = RING.ropeColors[i];
+      const hFront = postHeightAt(1) * ratio;
+      drawRopeSegment(fl, fr, hFront, hFront, color, 5.2, 3);
+    }
+    drawRopeSpacer(ringToScreen(0.33, 1), 1, 3);
+    drawRopeSpacer(ringToScreen(0.67, 1), 1, 3);
+    ctx.restore();
+
+    // Foreground corner posts (Red & Blue corners)
+    drawCornerPost(0, 1, "red");
+    drawCornerPost(1, 1, "blue");
+  }
+
+  function drawCornerAccessories() {
+    // Red corner stool & bucket outside left front
+    ctx.fillStyle = "#b91c1c";
+    ctx.fillRect(62, 476, 18, 12);
+    ctx.fillStyle = "#64748b";
+    ctx.fillRect(65, 488, 3, 14);
+    ctx.fillRect(74, 488, 3, 14);
+
+    // Blue corner stool & bucket outside right front
+    ctx.fillStyle = "#1d4ed8";
+    ctx.fillRect(720, 476, 18, 12);
+    ctx.fillStyle = "#64748b";
+    ctx.fillRect(723, 488, 3, 14);
+    ctx.fillRect(732, 488, 3, 14);
+  }
+
+  function drawRingsideDeskAndForegroundCrowd() {
+    // Judges / broadcast press desk centered below ring apron
+    ctx.fillStyle = "#0b101b";
+    ctx.fillRect(218, 526, 364, 30);
+    ctx.fillStyle = "rgba(251, 191, 36, 0.35)";
+    ctx.fillRect(218, 526, 364, 2);
+
+    // Small glowing monitor screens along broadcast desk
+    for (let i = 0; i < 4; i += 1) {
+      const mx = 248 + i * 86;
+      ctx.fillStyle = "#1e293b";
+      ctx.fillRect(mx, 514, 38, 14);
+      ctx.fillStyle = i % 2 === 0 ? "rgba(56, 189, 248, 0.45)" : "rgba(251, 191, 36, 0.45)";
+      ctx.fillRect(mx + 2, 516, 34, 10);
+    }
+
+    // Dark foreground ringside spectator silhouettes framing bottom edges
+    ctx.fillStyle = "#05070c";
+    const fgPositions = [20, 56, 94, 134, 174, 626, 666, 706, 744, 782];
+    fgPositions.forEach((x, idx) => {
+      const sway = Math.sin(state.time * 1.4 + idx) * 1.5;
+      ctx.beginPath();
+      ctx.arc(x + sway, 564 + (idx % 2) * 6, 14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.roundRect(x - 24 + sway, 576 + (idx % 2) * 6, 48, 42, 14);
+      ctx.fill();
+    });
+  }
+
+  function drawPlayerBoxer() {
+    const pos = ringToScreen(player.u, player.v);
+    const depthScale = 0.8 + player.v * 0.32;
+    const bounce = Math.abs(Math.sin(player.bobPhase)) * (player.moving ? 4.5 : 1.8) * depthScale;
+
+    ctx.save();
+    ctx.translate(pos.x, pos.y);
+
+    // Grounded contact shadow on canvas mat
+    ctx.fillStyle = "rgba(15, 23, 42, 0.36)";
+    ctx.beginPath();
+    ctx.ellipse(0, 2, 18 * depthScale, 7 * depthScale, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.translate(0, -bounce);
+    ctx.scale(player.facing * depthScale, depthScale);
+
+    // Legs & boxing boots
+    const stride = player.moving ? Math.sin(player.bobPhase) * 6 : 0;
+    ctx.strokeStyle = "#1e293b";
+    ctx.lineWidth = 6;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(-6, -24);
+    ctx.lineTo(-9 - stride * 0.6, -2);
+    ctx.moveTo(6, -24);
+    ctx.lineTo(10 + stride * 0.6, -2);
+    ctx.stroke();
+
+    // Boots
+    ctx.fillStyle = "#dc2626";
+    ctx.beginPath();
+    ctx.ellipse(-9 - stride * 0.6, 0, 6, 3.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(11 + stride * 0.6, 0, 6.5, 3.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Championship trunks (red & gold trim)
+    ctx.fillStyle = "#b91c1c";
+    ctx.beginPath();
+    ctx.roundRect(-11, -34, 22, 14, 3);
+    ctx.fill();
+    ctx.fillStyle = "#fbbf24";
+    ctx.fillRect(-11, -34, 22, 3.5);
+
+    // Athletic torso
+    ctx.fillStyle = "#d99b66";
+    ctx.beginPath();
+    ctx.roundRect(-12, -55, 24, 22, 6);
+    ctx.fill();
+
+    // Head
+    ctx.fillStyle = "#e0ac78";
+    ctx.beginPath();
+    ctx.arc(0, -64, 8.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Hair silhouette
+    ctx.fillStyle = "#111827";
+    ctx.beginPath();
+    ctx.arc(-1, -67, 8, Math.PI * 0.95, Math.PI * 2.05);
+    ctx.fill();
+
+    // Guard arms & boxing gloves
+    ctx.strokeStyle = "#d99b66";
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(-9, -49);
+    ctx.lineTo(3, -44);
+    ctx.lineTo(8, -56);
+    ctx.moveTo(9, -49);
+    ctx.lineTo(15, -45);
+    ctx.lineTo(18, -58);
+    ctx.stroke();
+
+    ctx.fillStyle = "#ef4444";
+    ctx.beginPath();
+    ctx.arc(9, -58, 6.5, 0, Math.PI * 2);
+    ctx.arc(19, -59, 6.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "rgba(255,255,255,0.28)";
+    ctx.beginPath();
+    ctx.arc(7, -60, 2.2, 0, Math.PI * 2);
+    ctx.arc(17, -61, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawOverheadLightRig() {
+    // Steel truss gantry bar spanning overhead
+    ctx.fillStyle = "#111827";
+    ctx.fillRect(110, 22, 580, 12);
+    ctx.strokeStyle = "#334155";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(110, 22, 580, 12);
+
+    // Truss diagonal bracing
+    ctx.beginPath();
+    for (let x = 110; x < 690; x += 24) {
+      ctx.moveTo(x, 22);
+      ctx.lineTo(x + 12, 34);
+      ctx.lineTo(x + 24, 22);
+    }
+    ctx.stroke();
+
+    // Hanging vertical rig mounts
+    ctx.fillStyle = "#0f172a";
+    ctx.fillRect(190, 0, 6, 22);
+    ctx.fillRect(604, 0, 6, 22);
+
+    const lampXs = [190, 274, 358, 442, 526, 610];
+
+    // Volumetric spotlight cones illuminating the ring
+    if (settings.effectsEnabled) {
+      ctx.save();
+      ctx.globalCompositeOperation = "screen";
+      lampXs.forEach((lx, i) => {
+        const pulse = 0.92 + Math.sin(state.time * 1.1 + i * 0.9) * 0.08;
+        const spreadTop = 10;
+        const spreadBot = 128;
+        const targetX = 400 + (lx - 400) * 0.62;
+        const coneGrad = ctx.createLinearGradient(lx, 42, targetX, 460);
+        coneGrad.addColorStop(0, `rgba(254, 249, 195, ${0.26 * pulse})`);
+        coneGrad.addColorStop(0.55, `rgba(226, 232, 240, ${0.08 * pulse})`);
+        coneGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
+
+        ctx.fillStyle = coneGrad;
+        ctx.beginPath();
+        ctx.moveTo(lx - spreadTop, 42);
+        ctx.lineTo(lx + spreadTop, 42);
+        ctx.lineTo(targetX + spreadBot, 468);
+        ctx.lineTo(targetX - spreadBot, 468);
+        ctx.closePath();
+        ctx.fill();
+      });
+      ctx.restore();
+    }
+
+    // Floodlight fixtures + glowing bulbs
+    lampXs.forEach((lx) => {
+      ctx.fillStyle = "#1f2937";
+      ctx.fillRect(lx - 13, 34, 26, 11);
+      ctx.fillStyle = "#fef9c3";
+      ctx.fillRect(lx - 10, 42, 20, 4);
+
+      if (settings.effectsEnabled) {
+        const halo = ctx.createRadialGradient(lx, 44, 1, lx, 44, 32);
+        halo.addColorStop(0, "rgba(255, 251, 235, 0.88)");
+        halo.addColorStop(0.4, "rgba(253, 224, 71, 0.25)");
+        halo.addColorStop(1, "rgba(253, 224, 71, 0)");
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(lx, 44, 32, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    });
+  }
+
+  function drawAtmosphericDust() {
+    if (!settings.effectsEnabled) return;
+    ctx.save();
+    for (const m of dustMotes) {
+      ctx.globalAlpha = m.alpha;
+      ctx.fillStyle = "#fef3c7";
+      ctx.beginPath();
+      ctx.arc(m.x, m.y, m.radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawArenaVignette() {
+    const vig = ctx.createRadialGradient(400, 320, 210, 400, 320, 490);
+    vig.addColorStop(0, "rgba(0, 0, 0, 0)");
+    vig.addColorStop(1, "rgba(0, 0, 0, 0.56)");
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
   }
 
   function render() {
-    drawBackground();
-    drawGrid();
-    drawParticles();
+    drawArenaShell();
+    drawAudienceLayer("upper");
+    drawLedRibbon();
+    drawAudienceLayer("lower");
+    drawArenaFloor();
+    drawAudienceLayer("wings");
+    drawCameraFlashes();
+
+    drawRingApronAndShadow();
+    drawRingCanvasMat();
+    drawCornerAccessories();
+    drawBackAndSideRopes();
 
     if (state.mode === "playing" || state.mode === "paused") {
-      drawPlayer();
+      drawPlayerBoxer();
     }
+
+    drawFrontRopesAndPosts();
+    drawOverheadLightRig();
+    drawAtmosphericDust();
+    drawRingsideDeskAndForegroundCrowd();
+    drawArenaVignette();
   }
 
   function gameLoop(timestamp) {
     if (!state.running) return;
-
-    if (state.lastTime === 0) {
-      state.lastTime = timestamp;
-    }
+    if (state.lastTime === 0) state.lastTime = timestamp;
 
     const dt = Math.min((timestamp - state.lastTime) / 1000, MAX_DELTA_TIME);
     state.lastTime = timestamp;
@@ -501,8 +1352,8 @@
       playClickSound();
     });
 
-    gridToggle.addEventListener("change", () => {
-      settings.showGrid = gridToggle.checked;
+    effectsToggle.addEventListener("change", () => {
+      settings.effectsEnabled = effectsToggle.checked;
       saveSettings();
       playClickSound();
     });

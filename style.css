@@ -7,25 +7,26 @@
 }
 
 :root {
-  --bg: #070b14;
-  --surface: rgba(15, 23, 42, 0.88);
-  --surface-solid: #111827;
-  --border: rgba(148, 163, 184, 0.22);
-  --border-strong: rgba(56, 189, 248, 0.55);
-  --text: #e2e8f0;
-  --muted: #94a3b8;
-  --accent: #38bdf8;
-  --accent-2: #a855f7;
-  --accent-glow: rgba(56, 189, 248, 0.35);
-  --danger: #f43f5e;
+  --bg: #07080d;
+  --surface: rgba(15, 18, 28, 0.9);
+  --surface-solid: #121622;
+  --border: rgba(251, 191, 36, 0.22);
+  --border-strong: rgba(251, 191, 36, 0.65);
+  --text: #f1f5f9;
+  --muted: #9ca3af;
+  --accent: #fbbf24;
+  --accent-2: #ef4444;
+  --accent-glow: rgba(251, 191, 36, 0.35);
+  --danger: #ef4444;
 }
 
 html,
 body {
   height: 100%;
   background:
-    radial-gradient(circle at 20% 15%, rgba(56, 189, 248, 0.12), transparent 40%),
-    radial-gradient(circle at 80% 85%, rgba(168, 85, 247, 0.12), transparent 42%),
+    radial-gradient(circle at 20% 10%, rgba(239, 68, 68, 0.12), transparent 40%),
+    radial-gradient(circle at 80% 15%, rgba(59, 130, 246, 0.12), transparent 42%),
+    radial-gradient(circle at 50% 85%, rgba(251, 191, 36, 0.08), transparent 45%),
     var(--bg);
   color: var(--text);
   font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -97,7 +98,7 @@ body {
 
 .icon-btn:hover {
   border-color: var(--border-strong);
-  background: rgba(56, 189, 248, 0.15);
+  background: rgba(251, 191, 36, 0.16);
   transform: translateY(-1px);
 }
 
@@ -167,25 +168,25 @@ input:focus-visible {
 /* Main Menu */
 .menu-overlay {
   background:
-    radial-gradient(circle at 50% 25%, rgba(56, 189, 248, 0.16), transparent 52%),
-    radial-gradient(circle at 50% 80%, rgba(168, 85, 247, 0.14), transparent 48%),
-    rgba(7, 11, 20, 0.62);
-  backdrop-filter: blur(2.5px);
+    radial-gradient(circle at 50% 25%, rgba(251, 191, 36, 0.12), transparent 52%),
+    radial-gradient(circle at 50% 80%, rgba(239, 68, 68, 0.1), transparent 48%),
+    rgba(6, 7, 12, 0.44);
+  backdrop-filter: blur(1.5px);
 }
 
 .menu-card {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 28px;
+  gap: 24px;
   width: 100%;
-  max-width: 380px;
-  padding: 36px 32px;
+  max-width: 370px;
+  padding: 32px 28px;
   border-radius: 18px;
-  background: linear-gradient(160deg, rgba(15, 23, 42, 0.82), rgba(15, 23, 42, 0.64));
-  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: linear-gradient(160deg, rgba(12, 15, 24, 0.8), rgba(10, 12, 20, 0.68));
+  border: 1px solid rgba(251, 191, 36, 0.28);
   box-shadow:
-    0 20px 50px rgba(0, 0, 0, 0.5),
+    0 20px 50px rgba(0, 0, 0, 0.55),
     inset 0 1px 0 rgba(255, 255, 255, 0.08);
   animation: cardPop 0.3s ease-out;
 }
@@ -198,27 +199,27 @@ input:focus-visible {
 .title-badge {
   display: inline-block;
   margin-bottom: 10px;
-  padding: 3px 10px;
+  padding: 3px 12px;
   border-radius: 999px;
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   font-weight: 700;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--accent);
-  background: rgba(56, 189, 248, 0.12);
-  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: rgba(251, 191, 36, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.4);
 }
 
 .game-title {
   font-size: clamp(2.1rem, 5vw, 3rem);
   font-weight: 900;
   line-height: 1.05;
-  letter-spacing: 0.08em;
-  background: linear-gradient(120deg, #e0f2fe 0%, #38bdf8 45%, #c084fc 100%);
+  letter-spacing: 0.1em;
+  background: linear-gradient(120deg, #fef3c7 0%, #fbbf24 45%, #ef4444 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  filter: drop-shadow(0 0 22px rgba(56, 189, 248, 0.35));
+  filter: drop-shadow(0 0 22px rgba(251, 191, 36, 0.35));
 }
 
 .game-subtitle {
@@ -256,9 +257,9 @@ input:focus-visible {
 
 .menu-btn:hover {
   transform: translateY(-2px);
-  border-color: rgba(56, 189, 248, 0.55);
-  background: rgba(30, 41, 59, 0.95);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3);
+  border-color: rgba(251, 191, 36, 0.6);
+  background: rgba(30, 34, 48, 0.95);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
 }
 
 .menu-btn:active {
@@ -266,19 +267,19 @@ input:focus-visible {
 }
 
 .btn-primary {
-  border: 1px solid rgba(125, 211, 252, 0.65);
-  background: linear-gradient(135deg, #0ea5e9 0%, #6366f1 100%);
-  color: #f8fafc;
+  border: 1px solid rgba(253, 224, 71, 0.7);
+  background: linear-gradient(135deg, #dc2626 0%, #b91c1c 55%, #d97706 100%);
+  color: #fffbeb;
   font-size: 1.05rem;
   text-transform: uppercase;
-  letter-spacing: 0.09em;
-  box-shadow: 0 8px 24px rgba(14, 165, 233, 0.38);
+  letter-spacing: 0.1em;
+  box-shadow: 0 8px 24px rgba(220, 38, 38, 0.42);
 }
 
 .btn-primary:hover {
-  background: linear-gradient(135deg, #38bdf8 0%, #818cf8 100%);
-  border-color: #e0f2fe;
-  box-shadow: 0 10px 28px rgba(56, 189, 248, 0.5);
+  background: linear-gradient(135deg, #ef4444 0%, #dc2626 55%, #f59e0b 100%);
+  border-color: #fef08a;
+  box-shadow: 0 10px 28px rgba(245, 158, 11, 0.48);
 }
 
 .btn-sound {
@@ -306,8 +307,8 @@ input:focus-visible {
   max-width: 440px;
   padding: 28px 30px;
   border-radius: 16px;
-  background: rgba(15, 23, 42, 0.92);
-  border: 1px solid rgba(56, 189, 248, 0.28);
+  background: rgba(12, 15, 24, 0.93);
+  border: 1px solid rgba(251, 191, 36, 0.32);
   box-shadow: 0 24px 55px rgba(0, 0, 0, 0.55);
   text-align: center;
   animation: cardPop 0.22s ease-out;
