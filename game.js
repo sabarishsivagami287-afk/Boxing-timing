@@ -344,10 +344,12 @@
   const dustMotes = createDustMotes();
   const flashes = [];
   const impactSparks = [];
+  const shockwaves = [];
   const callouts = [];
   let flashTimer = 0.25;
   let screenShake = 0;
   let damageFlash = 0;
+  let hitstopTimer = 0;
 
   // Input tracking
   const keys = new Set();
@@ -549,17 +551,54 @@
     fighter.counterReason = reason;
   }
 
+  function spawnShockwave(u, v, heightOffset, color, maxRadius = 64) {
+    const pos = ringToScreen(u, v);
+    shockwaves.push({
+      x: pos.x,
+      y: pos.y - heightOffset,
+      radius: 10,
+      maxRadius,
+      life: 0.26,
+      maxLife: 0.26,
+      color,
+    });
+  }
+
   function startFighterPunch(fighter, type) {
+    const isPlayerCounter =
+      fighter.name === "player" && opponent.counterWindow > 0;
+
     fighter.blocking = false;
     fighter.action = type;
     fighter.actionTimer = 0;
-    fighter.actionDuration = PUNCH_DURATIONS[type];
+    // Counterpunches snap out faster for crisp responsive feel
+    fighter.actionDuration = isPlayerCounter
+      ? PUNCH_DURATIONS[type] * 0.8
+      : PUNCH_DURATIONS[type];
     fighter.hitRegistered = false;
+    fighter.isCounterAttack = isPlayerCounter;
+
+    if (isPlayerCounter) {
+      // Lunge slightly forward toward the open opponent so counters connect reliably
+      const du = opponent.u - player.u;
+      const dist = Math.abs(du);
+      if (dist > 0.11 && dist < 0.34) {
+        player.u += Math.sign(du) * Math.min(0.065, dist - 0.105);
+        player.u = Math.max(0.08, Math.min(0.92, player.u));
+      }
+      // Match vertical depth slightly so counter feels magnetic and fair
+      const dv = opponent.v - player.v;
+      if (Math.abs(dv) > 0.02 && Math.abs(dv) < 0.22) {
+        player.v += Math.sign(dv) * Math.min(0.06, Math.abs(dv));
+        player.v = Math.max(0.1, Math.min(0.9, player.v));
+      }
+    }
+
     if (fighter.name === "opponent") {
       fighter.counterWindow = 0;
       fighter.attackTelegraphHit = false;
     }
-    playWhooshSound(type !== "jab");
+    playWhooshSound(type !== "jab" || isPlayerCounter);
   }
 
   function triggerPunch(requestedType) {
@@ -570,12 +609,18 @@
       type = player.comboWindow > 0 ? player.comboNext : "jab";
     }
 
+    // Allow instant block-cancel into counterattack when counter window is open
     if (isPunching()) {
       const progress = player.actionTimer / player.actionDuration;
       if (progress > 0.45) {
         player.queuedPunch = type;
       }
       return;
+    }
+
+    // Ensure player is facing opponent before throwing counterattack
+    if (opponent.counterWindow > 0) {
+      player.facing = opponent.u >= player.u ? 1 : -1;
     }
 
     startFighterPunch(player, type);
@@ -668,9 +713,11 @@
     state.countersLanded = 0;
 
     impactSparks.length = 0;
+    shockwaves.length = 0;
     callouts.length = 0;
     screenShake = 0;
     damageFlash = 0;
+    hitstopTimer = 0;
     updateStanceHud();
   }
 
@@ -868,6 +915,13 @@
       sp.life -= dt;
       if (sp.life <= 0) impactSparks.splice(i, 1);
     }
+    for (let i = shockwaves.length - 1; i >= 0; i -= 1) {
+      const sw = shockwaves[i];
+      sw.life -= dt;
+      const t = 1 - Math.max(0, sw.life / sw.maxLife);
+      sw.radius = 10 + (sw.maxRadius - 10) * (1 - Math.pow(1 - t, 3));
+      if (sw.life <= 0) shockwaves.splice(i, 1);
+    }
     for (let i = callouts.length - 1; i >= 0; i -= 1) {
       const c = callouts[i];
       c.y += c.vy * dt;
@@ -894,17 +948,23 @@
 
     const du = defender.u - attacker.u;
     const dv = defender.v - attacker.v;
-    const reach = PUNCH_REACH[attacker.action] || 0.19;
+    const isCounterAttempt =
+      attacker.name === "player" &&
+      (attacker.isCounterAttack || defender.counterWindow > 0);
+    const baseReach = PUNCH_REACH[attacker.action] || 0.19;
+    const reach = isCounterAttempt ? baseReach + 0.065 : baseReach;
+    const depthTolerance = isCounterAttempt ? 0.22 : 0.16;
     const inFront = attacker.facing === 1 ? du > -0.02 : du < 0.02;
 
-    if (inFront && Math.abs(du) <= reach && Math.abs(dv) <= 0.16) {
+    if (inFront && Math.abs(du) <= reach && Math.abs(dv) <= depthTolerance) {
       attacker.hitRegistered = true;
       const heavy = attacker.action !== "jab";
       const baseDmg = PUNCH_DAMAGE[attacker.action] || 10;
       const midU = (attacker.u + defender.u) * 0.5;
       const midV = (attacker.v + defender.v) * 0.5;
 
-      if (defender.action === "block") {
+      // Counterattacks ALWAYS break through opponent guard
+      if (defender.action === "block" && !isCounterAttempt) {
         if (defender.name === "player") {
           const heldFor = state.time - player.blockStartedAt;
           const isTimedBlock = heldFor <= TIMED_BLOCK_WINDOW;
@@ -916,10 +976,11 @@
             scoreEl.textContent = String(state.score);
             playBlockSound();
             spawnImpactSparks(midU, midV, 62, "#34d399", 15);
-            defender.u = Math.max(0.08, Math.min(0.92, defender.u + attacker.facing * 0.014));
+            spawnShockwave(midU, midV, 62, "#34d399", 54);
+            defender.u = Math.max(0.08, Math.min(0.92, defender.u + attacker.facing * 0.01));
             screenShake = Math.max(screenShake, 3.8);
-            openCounterWindow(opponent, 1.15, "PERFECT");
-            spawnCallout(player.u, player.v, 100, "BLOCKED! 0 DMG", "#34d399", 1.16);
+            openCounterWindow(opponent, 1.35, "PERFECT");
+            spawnCallout(player.u, player.v, 100, "BLOCKED! COUNTER!", "#34d399", 1.16);
           } else {
             // Holding Space too early: guard leaks chip damage!
             const chipDmg = Math.max(2, Math.round(baseDmg * LATE_BLOCK_CHIP_RATIO));
@@ -927,10 +988,10 @@
             state.lateBlocks += 1;
             playBlockSound();
             spawnImpactSparks(midU, midV, 62, "#fbbf24", 9);
-            defender.u = Math.max(0.08, Math.min(0.92, defender.u + attacker.facing * (heavy ? 0.036 : 0.022)));
+            defender.u = Math.max(0.08, Math.min(0.92, defender.u + attacker.facing * (heavy ? 0.02 : 0.012)));
             screenShake = Math.max(screenShake, heavy ? 4.2 : 2.4);
             damageFlash = Math.max(damageFlash, 0.25);
-            openCounterWindow(opponent, 0.58, "BLOCKED");
+            openCounterWindow(opponent, 0.72, "BLOCKED");
             spawnCallout(player.u, player.v, 98, `LATE BLOCK -${chipDmg}`, "#fbbf24", 0.96);
 
             if (player.hp <= 0) {
@@ -939,9 +1000,11 @@
             }
           }
 
-          // Pause AI combo slightly so player can respond
+          // Cancel opponent's combo & stun them briefly open for the player's counterattack
           opponent.comboQueue = [];
-          opponent.attackCooldown = Math.max(opponent.attackCooldown, 0.72);
+          opponent.blocking = false;
+          opponent.blockDuration = 0;
+          opponent.attackCooldown = Math.max(opponent.attackCooldown, 1.15);
         } else {
           // AI blocks player punch: small chip damage
           const chip = heavy ? 3 : 1;
@@ -955,13 +1018,13 @@
           }
         }
       } else {
-        const isCounter = attacker.name === "player" && defender.counterWindow > 0;
+        const isCounter = attacker.name === "player" && isCounterAttempt;
         const dmg =
           attacker.name === "player"
             ? isCounter
               ? heavy
                 ? 22
-                : 14
+                : 15
               : heavy
                 ? 13
                 : 8
@@ -974,17 +1037,22 @@
           midV,
           attacker.action === "uppercut" ? 68 : 60,
           isCounter ? "#34d399" : attacker.name === "opponent" ? "#ef4444" : heavy ? "#fde047" : "#f8fafc",
-          isCounter ? 18 : heavy ? 13 : 8
+          isCounter ? 22 : heavy ? 13 : 8
         );
+        if (isCounter) {
+          spawnShockwave(midU, midV, 62, "#34d399", 78);
+          hitstopTimer = 0.048; // Crisp arcade freeze-frame on counter impact!
+        }
+
         defender.action = "hit";
         defender.actionTimer = 0;
-        defender.actionDuration = isCounter ? 0.38 : heavy ? 0.28 : 0.18;
+        defender.actionDuration = isCounter ? 0.42 : heavy ? 0.28 : 0.18;
         defender.blocking = false;
         defender.u = Math.max(
           0.08,
-          Math.min(0.92, defender.u + attacker.facing * (isCounter ? 0.072 : heavy ? 0.055 : 0.032))
+          Math.min(0.92, defender.u + attacker.facing * (isCounter ? 0.08 : heavy ? 0.055 : 0.032))
         );
-        screenShake = Math.max(screenShake, isCounter ? 8.5 : heavy ? 6.5 : 3.2);
+        screenShake = Math.max(screenShake, isCounter ? 9.5 : heavy ? 6.5 : 3.2);
 
         if (attacker.name === "player") {
           const pts = isCounter ? (heavy ? 60 : 40) : heavy ? 25 : 10;
@@ -994,7 +1062,8 @@
           if (isCounter) {
             state.countersLanded += 1;
             opponent.counterWindow = 0;
-            spawnCallout(opponent.u, opponent.v, 102, `COUNTER! -${dmg}`, "#34d399", 1.25);
+            player.isCounterAttack = false;
+            spawnCallout(opponent.u, opponent.v, 106, `COUNTER! -${dmg}`, "#34d399", 1.32);
           } else {
             spawnCallout(opponent.u, opponent.v, 94, `-${dmg}`, heavy ? "#fde047" : "#f8fafc", heavy ? 1.0 : 0.88);
           }
@@ -1180,6 +1249,16 @@
       return;
     }
 
+    // While vulnerable in a counter window, opponent stays wide open (cannot block or attack)
+    if (opponent.counterWindow > 0) {
+      opponent.blocking = false;
+      opponent.blockDuration = 0;
+      opponent.moving = false;
+      opponent.action = "idle";
+      opponent.bobPhase += dt * 2.4;
+      return;
+    }
+
     // Reactive blocking when player punches nearby
     if (
       isPunching() &&
@@ -1278,6 +1357,10 @@
       updateSparks(dt);
     }
     if (state.mode === "playing") {
+      if (hitstopTimer > 0) {
+        hitstopTimer = Math.max(0, hitstopTimer - dt);
+        return;
+      }
       updatePlayer(dt);
       updateOpponentAI(dt);
       keepFightersSeparated();
@@ -1981,6 +2064,18 @@
   }
 
   function drawImpactSparks() {
+    for (const sw of shockwaves) {
+      const alpha = Math.max(0, sw.life / sw.maxLife);
+      ctx.save();
+      ctx.globalAlpha = alpha * 0.85;
+      ctx.strokeStyle = sw.color;
+      ctx.lineWidth = 4 * alpha + 1;
+      ctx.beginPath();
+      ctx.arc(sw.x, sw.y, sw.radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     for (const sp of impactSparks) {
       const alpha = Math.max(0, sp.life / sp.maxLife);
       ctx.save();
@@ -2574,6 +2669,21 @@
     if (rearInFront) {
       drawArm(rearShoulder.x, rearShoulder.y, rearElbow.x, rearElbow.y, rearHand.x, rearHand.y, palette.skinMain, "#f8fafc");
       drawBoxingGlove(rearHand.x, rearHand.y, 8 * rearGloveScale, rearAngle, palette.gloveMain, palette.gloveShade, ext > 0.5 && punching);
+    }
+
+    // Subtle charged emerald-gold glow on player's gloves while a counter window is open
+    if (fighter.name === "player" && opponent.counterWindow > 0 && state.mode === "playing") {
+      const pulse = 0.65 + Math.sin(state.time * 22) * 0.35;
+      ctx.save();
+      ctx.strokeStyle = `rgba(52, 211, 153, ${0.75 * pulse})`;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(leadHand.x, leadHand.y, 12.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(rearHand.x, rearHand.y, 12.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
     }
 
     // Active punch speed trail
