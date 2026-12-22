@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Canvas Game Environment</title>
+  <title>Neon Drift — Canvas Game</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -11,21 +11,138 @@
     <header class="hud">
       <div class="hud-item">Score: <span id="score">0</span></div>
       <div class="hud-item">FPS: <span id="fps">0</span></div>
-      <div class="hud-item status" id="status">Running</div>
+      <div class="hud-actions">
+        <div class="hud-item status" id="status">Menu</div>
+        <button id="hudSoundBtn" class="icon-btn" type="button" aria-label="Toggle sound" title="Toggle sound">
+          <svg class="icon-sound-on" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+          </svg>
+          <svg class="icon-sound-off hidden" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <line x1="23" y1="9" x2="17" y2="15"></line>
+            <line x1="17" y1="9" x2="23" y2="15"></line>
+          </svg>
+        </button>
+      </div>
     </header>
 
     <div class="canvas-wrapper">
       <canvas id="gameCanvas" width="800" height="600" aria-label="Game canvas"></canvas>
-      <div id="overlay" class="overlay hidden">
-        <div class="overlay-content">
-          <h1 id="overlayTitle">Paused</h1>
-          <p id="overlayMessage">Press P or Space to resume</p>
+
+      <!-- Main Menu -->
+      <section id="mainMenu" class="overlay menu-overlay" aria-label="Main Menu">
+        <div class="menu-card">
+          <div class="title-group">
+            <span class="title-badge">v0.1</span>
+            <h1 class="game-title">NEON DRIFT</h1>
+            <p class="game-subtitle">Glide. Dodge. Dominate.</p>
+          </div>
+
+          <nav class="menu-buttons" aria-label="Game Menu">
+            <button id="playBtn" class="menu-btn btn-primary" type="button">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+                <polygon points="6 4 20 12 6 20 6 4"></polygon>
+              </svg>
+              <span>Play</span>
+            </button>
+
+            <button id="howToPlayBtn" class="menu-btn" type="button">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="10"></circle>
+                <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path>
+                <line x1="12" y1="17" x2="12.01" y2="17"></line>
+              </svg>
+              <span>How to Play</span>
+            </button>
+
+            <button id="settingsBtn" class="menu-btn" type="button">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3"></circle>
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+              </svg>
+              <span>Settings</span>
+            </button>
+
+            <button id="menuSoundBtn" class="menu-btn btn-sound" type="button" aria-pressed="true">
+              <svg class="icon-sound-on" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+              </svg>
+              <svg class="icon-sound-off hidden" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <line x1="23" y1="9" x2="17" y2="15"></line>
+                <line x1="17" y1="9" x2="23" y2="15"></line>
+              </svg>
+              <span id="menuSoundLabel">Sound: ON</span>
+            </button>
+          </nav>
         </div>
-      </div>
+      </section>
+
+      <!-- How to Play Modal -->
+      <section id="howToPlayOverlay" class="overlay panel-overlay hidden" aria-label="How to Play">
+        <div class="panel-card">
+          <h2>How to Play</h2>
+          <ul class="instructions-list">
+            <li><span class="key-group"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span> or <span class="key-group"><kbd>Arrows</kbd></span> — Move your ship</li>
+            <li><span class="key-group"><kbd>P</kbd></span> or <span class="key-group"><kbd>Space</kbd></span> — Pause / Resume</li>
+            <li><span class="key-group"><kbd>R</kbd></span> — Reset position &amp; score</li>
+            <li><span class="key-group"><kbd>Esc</kbd></span> — Return to Main Menu</li>
+          </ul>
+          <p class="panel-note">Stay inside the arena bounds. Game objectives and enemies can be added right into the loop next!</p>
+          <button id="howToPlayBackBtn" class="menu-btn btn-primary btn-compact" type="button">Back to Menu</button>
+        </div>
+      </section>
+
+      <!-- Settings Modal -->
+      <section id="settingsOverlay" class="overlay panel-overlay hidden" aria-label="Settings">
+        <div class="panel-card">
+          <h2>Settings</h2>
+          <div class="settings-list">
+            <label class="setting-row" for="volumeSlider">
+              <span>Master Volume</span>
+              <div class="slider-group">
+                <input id="volumeSlider" type="range" min="0" max="100" value="70" />
+                <span id="volumeValue">70%</span>
+              </div>
+            </label>
+
+            <label class="setting-row" for="difficultySelect">
+              <span>Player Speed</span>
+              <select id="difficultySelect">
+                <option value="slow">Relaxed</option>
+                <option value="normal" selected>Normal</option>
+                <option value="fast">Turbo</option>
+              </select>
+            </label>
+
+            <label class="setting-row toggle-row" for="gridToggle">
+              <span>Show Arena Grid</span>
+              <input id="gridToggle" type="checkbox" checked />
+            </label>
+          </div>
+          <button id="settingsBackBtn" class="menu-btn btn-primary btn-compact" type="button">Back to Menu</button>
+        </div>
+      </section>
+
+      <!-- Pause Overlay -->
+      <section id="overlay" class="overlay hidden" aria-label="Paused">
+        <div class="panel-card compact-card">
+          <h2 id="overlayTitle">Paused</h2>
+          <p id="overlayMessage" class="panel-note">Press P or Space to resume</p>
+          <div class="pause-actions">
+            <button id="resumeBtn" class="menu-btn btn-primary btn-compact" type="button">Resume</button>
+            <button id="mainMenuBtn" class="menu-btn btn-compact" type="button">Main Menu</button>
+          </div>
+        </div>
+      </section>
     </div>
 
     <footer class="controls-hint">
-      Move: <kbd>WASD</kbd> / <kbd>Arrow Keys</kbd> &nbsp;|&nbsp; Pause: <kbd>P</kbd> / <kbd>Space</kbd> &nbsp;|&nbsp; Reset: <kbd>R</kbd>
+      Move: <kbd>WASD</kbd> / <kbd>Arrow Keys</kbd> &nbsp;|&nbsp; Pause: <kbd>P</kbd> / <kbd>Space</kbd> &nbsp;|&nbsp; Reset: <kbd>R</kbd> &nbsp;|&nbsp; Menu: <kbd>Esc</kbd>
     </footer>
   </main>
 
