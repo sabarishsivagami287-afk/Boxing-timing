@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Canvas Game Environment</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main class="game-container">
+    <header class="hud">
+      <div class="hud-item">Score: <span id="score">0</span></div>
+      <div class="hud-item">FPS: <span id="fps">0</span></div>
+      <div class="hud-item status" id="status">Running</div>
+    </header>
+
+    <div class="canvas-wrapper">
+      <canvas id="gameCanvas" width="800" height="600" aria-label="Game canvas"></canvas>
+      <div id="overlay" class="overlay hidden">
+        <div class="overlay-content">
+          <h1 id="overlayTitle">Paused</h1>
+          <p id="overlayMessage">Press P or Space to resume</p>
+        </div>
+      </div>
+    </div>
+
+    <footer class="controls-hint">
+      Move: <kbd>WASD</kbd> / <kbd>Arrow Keys</kbd> &nbsp;|&nbsp; Pause: <kbd>P</kbd> / <kbd>Space</kbd> &nbsp;|&nbsp; Reset: <kbd>R</kbd>
+    </footer>
+  </main>
+
+  <script src="game.js"></script>
+</body>
+</html>
