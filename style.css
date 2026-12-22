@@ -421,6 +421,129 @@ input:focus-visible {
   width: 100%;
 }
 
+/* Scorecard / Performance Breakdown */
+.scorecard-card {
+  max-width: 420px;
+  gap: 14px;
+  padding: 24px 26px;
+}
+
+.result-header {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+
+.grade-badge {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  font-size: 1.5rem;
+  font-weight: 900;
+  border: 2px solid rgba(255, 255, 255, 0.4);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+}
+
+.grade-s {
+  background: linear-gradient(135deg, #fbbf24, #f59e0b);
+  color: #111827;
+  border-color: #fef3c7;
+}
+
+.grade-a {
+  background: linear-gradient(135deg, #34d399, #059669);
+  color: #ecfdf5;
+  border-color: #a7f3d0;
+}
+
+.grade-b {
+  background: linear-gradient(135deg, #38bdf8, #2563eb);
+  color: #eff6ff;
+  border-color: #bae6fd;
+}
+
+.grade-c {
+  background: linear-gradient(135deg, #94a3b8, #475569);
+  color: #f8fafc;
+}
+
+.grade-d {
+  background: linear-gradient(135deg, #ef4444, #991b1b);
+  color: #fef2f2;
+}
+
+.scorecard-total {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(30, 41, 59, 0.65);
+  border: 1px solid rgba(251, 191, 36, 0.35);
+}
+
+.scorecard-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+
+.scorecard-value {
+  font-size: 1.5rem;
+  font-weight: 900;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.scorecard-best {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #fde68a;
+}
+
+.scorecard-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  text-align: left;
+}
+
+.stat-tile {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: rgba(30, 41, 59, 0.5);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  font-size: 0.82rem;
+}
+
+.stat-tile .stat-name {
+  color: var(--muted);
+}
+
+.stat-tile .stat-val {
+  font-weight: 800;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-tile.highlight .stat-val {
+  color: #34d399;
+}
+
+.stat-tile.bonus .stat-val {
+  color: #fbbf24;
+}
+
 .controls-hint {
   font-size: 0.85rem;
   color: var(--muted);

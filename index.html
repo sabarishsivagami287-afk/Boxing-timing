@@ -144,10 +144,18 @@
 
       <!-- Knockout / Match Over Overlay -->
       <section id="gameOverOverlay" class="overlay hidden" aria-label="Match Result">
-        <div class="panel-card compact-card">
+        <div class="panel-card scorecard-card">
           <span id="resultBadge" class="title-badge">Knockout</span>
-          <h2 id="resultTitle">VICTORY!</h2>
-          <p id="resultStats" class="panel-note">Score: 0</p>
+          <div class="result-header">
+            <h2 id="resultTitle">YOU WIN!</h2>
+            <div id="resultGrade" class="grade-badge grade-a" aria-label="Performance grade">A</div>
+          </div>
+          <div class="scorecard-total">
+            <span class="scorecard-label">Final Score</span>
+            <span id="resultScore" class="scorecard-value">0</span>
+            <span id="resultBest" class="scorecard-best">Best: 0</span>
+          </div>
+          <div id="resultBreakdown" class="scorecard-grid"></div>
           <div class="pause-actions">
             <button id="rematchBtn" class="menu-btn btn-primary btn-compact" type="button">Rematch</button>
             <button id="resultMenuBtn" class="menu-btn btn-compact" type="button">Main Menu</button>
