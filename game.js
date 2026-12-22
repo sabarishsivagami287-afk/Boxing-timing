@@ -146,6 +146,25 @@
     playTone(170, 0.07, "sine", 0.14);
   }
 
+  function playHitSound(heavy = false) {
+    if (!settings.soundEnabled || settings.volume <= 0) return;
+    const context = ensureAudioContext();
+    if (!context) return;
+
+    const now = context.currentTime;
+    const osc = context.createOscillator();
+    const gain = context.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(heavy ? 135 : 185, now);
+    osc.frequency.exponentialRampToValueAtTime(48, now + (heavy ? 0.15 : 0.09));
+    gain.gain.setValueAtTime((settings.volume / 100) * (heavy ? 0.34 : 0.22), now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.16 : 0.1));
+    osc.connect(gain);
+    gain.connect(context.destination);
+    osc.start(now);
+    osc.stop(now + (heavy ? 0.17 : 0.11));
+  }
+
   // Classic boxing ring bell chime on game start
   function playBellSound() {
     if (!settings.soundEnabled || settings.volume <= 0) return;
@@ -318,7 +337,9 @@
   const audience = createAudience();
   const dustMotes = createDustMotes();
   const flashes = [];
+  const impactSparks = [];
   let flashTimer = 0.25;
+  let screenShake = 0;
 
   // Input tracking
   const keys = new Set();
@@ -336,42 +357,161 @@
     time: 0,
   };
 
-  // Player boxer positioned in normalized ring coordinates (u, v in [0, 1])
+  // Distinct visual palettes for Player (Red Corner) and AI Opponent (Blue Corner)
+  const PLAYER_PALETTE = {
+    skinMain: "#d89a66",
+    skinShade: "#b97947",
+    headSkin: "#e0ac78",
+    hair: "#111827",
+    band: "#fbbf24",
+    trunkMain: "#991b1b",
+    trunkStripe: "#fbbf24",
+    waistMain: "#f59e0b",
+    waistPatch: "#fef3c7",
+    bootMain: "#b91c1c",
+    bootDark: "#991b1b",
+    bootHighlight: "#ef4444",
+    gloveMain: "#dc2626",
+    gloveRear: "#b91c1c",
+    gloveShade: "#7f1d1d",
+    cuffTrim: "#fbbf24",
+    trailHeavy: "#fde047",
+    trailAccent: "rgba(239, 68, 68, 0.72)",
+    ringAccent: "rgba(56, 189, 248, 0.58)",
+  };
+
+  const OPPONENT_PALETTE = {
+    skinMain: "#9c6644",
+    skinShade: "#7f4f24",
+    headSkin: "#a47148",
+    hair: "#090d16",
+    band: "#38bdf8",
+    trunkMain: "#1e3a8a",
+    trunkStripe: "#e2e8f0",
+    waistMain: "#3b82f6",
+    waistPatch: "#e0f2fe",
+    bootMain: "#1d4ed8",
+    bootDark: "#1e3a8a",
+    bootHighlight: "#3b82f6",
+    gloveMain: "#2563eb",
+    gloveRear: "#1d4ed8",
+    gloveShade: "#1e3a8a",
+    cuffTrim: "#38bdf8",
+    trailHeavy: "#7dd3fc",
+    trailAccent: "rgba(59, 130, 246, 0.72)",
+    ringAccent: "rgba(248, 113, 113, 0.55)",
+  };
+
   const PUNCH_DURATIONS = {
     jab: 0.28,
     cross: 0.36,
     hook: 0.42,
+    uppercut: 0.46,
   };
 
+  const PUNCH_REACH = {
+    jab: 0.19,
+    cross: 0.22,
+    hook: 0.195,
+    uppercut: 0.18,
+  };
+
+  const AI_PRESETS = {
+    slow: { speedFactor: 0.58, cooldownMin: 0.95, cooldownMax: 1.75, blockChance: 0.22 },
+    normal: { speedFactor: 0.78, cooldownMin: 0.58, cooldownMax: 1.25, blockChance: 0.36 },
+    fast: { speedFactor: 0.98, cooldownMin: 0.35, cooldownMax: 0.85, blockChance: 0.52 },
+  };
+
+  // Player boxer positioned in normalized ring coordinates (u, v in [0, 1])
   const player = {
-    u: 0.5,
+    name: "player",
+    u: 0.34,
     v: 0.58,
     speed: SPEED_PRESETS[settings.difficulty] || SPEED_PRESETS.normal,
     facing: 1,
     bobPhase: 0,
     moving: false,
     blocking: false,
-    action: "idle", // "idle" | "walk" | "block" | "jab" | "cross" | "hook"
+    action: "idle", // "idle" | "walk" | "block" | "jab" | "cross" | "hook" | "uppercut" | "hit"
     actionTimer: 0,
     actionDuration: 0,
+    hitRegistered: false,
     comboNext: "jab",
     comboWindow: 0,
     queuedPunch: null,
   };
 
+  // AI opponent boxer in the blue corner
+  const opponent = {
+    name: "opponent",
+    u: 0.68,
+    v: 0.56,
+    speed: (SPEED_PRESETS[settings.difficulty] || SPEED_PRESETS.normal) * 0.78,
+    facing: -1,
+    bobPhase: 1.7,
+    moving: false,
+    blocking: false,
+    action: "idle",
+    actionTimer: 0,
+    actionDuration: 0,
+    hitRegistered: false,
+    aiState: "circle", // "approach" | "circle" | "retreat" | "block"
+    aiTimer: 0.8,
+    attackCooldown: 1.0,
+    strafeDir: 1,
+    comboQueue: [],
+    blockDuration: 0,
+  };
+
+  function isPunchAction(action) {
+    return (
+      action === "jab" ||
+      action === "cross" ||
+      action === "hook" ||
+      action === "uppercut"
+    );
+  }
+
   function isPunching() {
-    return player.action === "jab" || player.action === "cross" || player.action === "hook";
+    return isPunchAction(player.action);
+  }
+
+  function spawnImpactSparks(u, v, heightOffset, color, count = 8) {
+    const pos = ringToScreen(u, v);
+    const baseY = pos.y - heightOffset;
+    for (let i = 0; i < count; i += 1) {
+      const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
+      const speed = 75 + Math.random() * 140;
+      impactSparks.push({
+        x: pos.x,
+        y: baseY,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 20,
+        life: 0.18 + Math.random() * 0.14,
+        maxLife: 0.32,
+        size: 2.2 + Math.random() * 3,
+        color,
+      });
+    }
+  }
+
+  function startFighterPunch(fighter, type) {
+    fighter.blocking = false;
+    fighter.action = type;
+    fighter.actionTimer = 0;
+    fighter.actionDuration = PUNCH_DURATIONS[type];
+    fighter.hitRegistered = false;
+    playWhooshSound(type !== "jab");
   }
 
   function triggerPunch(requestedType) {
-    if (state.mode !== "playing") return;
+    if (state.mode !== "playing" || player.action === "hit") return;
 
     let type = requestedType;
     if (type === "combo") {
       type = player.comboWindow > 0 ? player.comboNext : "jab";
     }
 
-    // Queue next punch smoothly if already near the end of current punch
     if (isPunching()) {
       const progress = player.actionTimer / player.actionDuration;
       if (progress > 0.45) {
@@ -380,14 +520,9 @@
       return;
     }
 
-    player.blocking = false;
-    player.action = type;
-    player.actionTimer = 0;
-    player.actionDuration = PUNCH_DURATIONS[type];
+    startFighterPunch(player, type);
     player.comboWindow = 0.65;
     player.comboNext = type === "jab" ? "cross" : "jab";
-
-    playWhooshSound(type !== "jab");
     updateStanceHud();
   }
 
@@ -400,6 +535,8 @@
       jab: "Jab!",
       cross: "Cross!",
       hook: "Hook!",
+      uppercut: "Uppercut!",
+      hit: "Staggered",
     };
     stanceEl.textContent = labels[player.action] || "Idle";
   }
@@ -429,7 +566,7 @@
   }
 
   function resetPlayerPosition() {
-    player.u = 0.5;
+    player.u = 0.34;
     player.v = 0.58;
     player.facing = 1;
     player.moving = false;
@@ -437,9 +574,29 @@
     player.action = "idle";
     player.actionTimer = 0;
     player.actionDuration = 0;
+    player.hitRegistered = false;
     player.comboNext = "jab";
     player.comboWindow = 0;
     player.queuedPunch = null;
+
+    opponent.u = 0.68;
+    opponent.v = 0.56;
+    opponent.facing = -1;
+    opponent.moving = false;
+    opponent.blocking = false;
+    opponent.action = "idle";
+    opponent.actionTimer = 0;
+    opponent.actionDuration = 0;
+    opponent.hitRegistered = false;
+    opponent.aiState = "circle";
+    opponent.aiTimer = 0.7;
+    opponent.attackCooldown = 0.9;
+    opponent.comboQueue = [];
+    opponent.blockDuration = 0;
+    opponent.strafeDir = Math.random() < 0.5 ? 1 : -1;
+
+    impactSparks.length = 0;
+    screenShake = 0;
     updateStanceHud();
   }
 
@@ -607,6 +764,83 @@
     }
   }
 
+  function updateSparks(dt) {
+    for (let i = impactSparks.length - 1; i >= 0; i -= 1) {
+      const sp = impactSparks[i];
+      sp.x += sp.vx * dt;
+      sp.y += sp.vy * dt;
+      sp.vy += 260 * dt;
+      sp.life -= dt;
+      if (sp.life <= 0) impactSparks.splice(i, 1);
+    }
+    if (screenShake > 0) {
+      screenShake = Math.max(0, screenShake - dt * 28);
+    }
+  }
+
+  function applyHitCheck(attacker, defender) {
+    if (!isPunchAction(attacker.action) || attacker.hitRegistered) return;
+    const progress = attacker.actionTimer / attacker.actionDuration;
+    if (progress < 0.28 || progress > 0.52) return;
+
+    const du = defender.u - attacker.u;
+    const dv = defender.v - attacker.v;
+    const reach = PUNCH_REACH[attacker.action] || 0.19;
+    const inFront = attacker.facing === 1 ? du > -0.02 : du < 0.02;
+
+    if (inFront && Math.abs(du) <= reach && Math.abs(dv) <= 0.16) {
+      attacker.hitRegistered = true;
+      const heavy = attacker.action !== "jab";
+      const midU = (attacker.u + defender.u) * 0.5;
+      const midV = (attacker.v + defender.v) * 0.5;
+
+      if (defender.action === "block") {
+        // Blocked hit: blue/white defensive sparks & soft pushback
+        playBlockSound();
+        spawnImpactSparks(midU, midV, 62, "#7dd3fc", heavy ? 9 : 5);
+        defender.u = Math.max(0.08, Math.min(0.92, defender.u + attacker.facing * (heavy ? 0.032 : 0.018)));
+        screenShake = Math.max(screenShake, heavy ? 3 : 1.5);
+      } else {
+        // Clean hit: bright gold/white sparks, brief stagger reaction, score award
+        playHitSound(heavy);
+        spawnImpactSparks(midU, midV, attacker.action === "uppercut" ? 68 : 60, heavy ? "#fde047" : "#f8fafc", heavy ? 13 : 8);
+        defender.action = "hit";
+        defender.actionTimer = 0;
+        defender.actionDuration = heavy ? 0.28 : 0.18;
+        defender.blocking = false;
+        defender.u = Math.max(0.08, Math.min(0.92, defender.u + attacker.facing * (heavy ? 0.055 : 0.032)));
+        screenShake = Math.max(screenShake, heavy ? 6.5 : 3.2);
+
+        if (attacker.name === "player") {
+          state.score += heavy ? 25 : 10;
+          scoreEl.textContent = String(state.score);
+        }
+      }
+    }
+  }
+
+  function keepFightersSeparated() {
+    const minU = 0.085;
+    const minV = 0.08;
+    const du = opponent.u - player.u;
+    const dv = opponent.v - player.v;
+    if (Math.abs(du) < minU && Math.abs(dv) < minV) {
+      const pushDir = du >= 0 ? 1 : -1;
+      const overlap = (minU - Math.abs(du)) * 0.5;
+      player.u = Math.max(0.08, Math.min(0.92, player.u - pushDir * overlap));
+      opponent.u = Math.max(0.08, Math.min(0.92, opponent.u + pushDir * overlap));
+    }
+  }
+
+  function updateFacing() {
+    if (player.action !== "hit" && !isPunching()) {
+      player.facing = opponent.u >= player.u ? 1 : -1;
+    }
+    if (opponent.action !== "hit" && !isPunchAction(opponent.action)) {
+      opponent.facing = player.u >= opponent.u ? 1 : -1;
+    }
+  }
+
   function updatePlayer(dt) {
     let moveX = 0;
     let moveY = 0;
@@ -623,9 +857,16 @@
       player.comboWindow = Math.max(0, player.comboWindow - dt);
     }
 
-    // Advance active punch animation
-    if (isPunching()) {
+    if (player.action === "hit") {
       player.actionTimer += dt;
+      if (player.actionTimer >= player.actionDuration) {
+        player.action = wantsBlock ? "block" : "idle";
+        player.actionTimer = 0;
+        player.actionDuration = 0;
+      }
+    } else if (isPunching()) {
+      player.actionTimer += dt;
+      applyHitCheck(player, opponent);
       if (player.actionTimer >= player.actionDuration) {
         const queued = player.queuedPunch;
         player.queuedPunch = null;
@@ -643,19 +884,15 @@
 
     player.moving = moveX !== 0 || moveY !== 0;
 
-    // Slight slowdown while punching or holding high guard
     let speedFactor = 1;
     if (player.action === "block") speedFactor = 0.45;
     if (isPunching()) speedFactor = 0.25;
+    if (player.action === "hit") speedFactor = 0.15;
 
     if (player.moving) {
       const len = Math.hypot(moveX, moveY);
       moveX /= len;
       moveY /= len;
-
-      if (moveX !== 0 && !isPunching()) {
-        player.facing = moveX > 0 ? 1 : -1;
-      }
 
       player.u += moveX * player.speed * speedFactor * dt;
       player.v += moveY * player.speed * 1.15 * speedFactor * dt;
@@ -664,7 +901,6 @@
       player.bobPhase += dt * 4.2;
     }
 
-    // Clamp cleanly inside the ropes
     player.u = Math.max(0.08, Math.min(0.92, player.u));
     player.v = Math.max(0.1, Math.min(0.9, player.v));
 
@@ -673,14 +909,170 @@
     }
   }
 
+  function pickOpponentCombo() {
+    const roll = Math.random();
+    if (roll < 0.28) return ["jab", "cross"];
+    if (roll < 0.5) return ["jab", "jab", "hook"];
+    if (roll < 0.72) return ["cross", "uppercut"];
+    if (roll < 0.88) return ["hook"];
+    return ["uppercut"];
+  }
+
+  function updateOpponentAI(dt) {
+    const preset = AI_PRESETS[settings.difficulty] || AI_PRESETS.normal;
+    opponent.speed = (SPEED_PRESETS[settings.difficulty] || SPEED_PRESETS.normal) * preset.speedFactor;
+
+    const du = player.u - opponent.u;
+    const dv = player.v - opponent.v;
+    const absU = Math.abs(du);
+    const absV = Math.abs(dv);
+    const dist = Math.hypot(du, dv);
+
+    opponent.attackCooldown = Math.max(0, opponent.attackCooldown - dt);
+    opponent.aiTimer -= dt;
+    opponent.blockDuration = Math.max(0, opponent.blockDuration - dt);
+
+    // Handle active hit stagger
+    if (opponent.action === "hit") {
+      opponent.actionTimer += dt;
+      opponent.moving = false;
+      opponent.comboQueue = [];
+      if (opponent.actionTimer >= opponent.actionDuration) {
+        opponent.action = "idle";
+        opponent.actionTimer = 0;
+        opponent.actionDuration = 0;
+        opponent.aiState = "retreat";
+        opponent.aiTimer = 0.45;
+      }
+      return;
+    }
+
+    // Handle active punch animation & chained AI combos
+    if (isPunchAction(opponent.action)) {
+      opponent.actionTimer += dt;
+      opponent.moving = false;
+      applyHitCheck(opponent, player);
+
+      if (opponent.actionTimer >= opponent.actionDuration) {
+        if (opponent.comboQueue.length > 0 && absU < 0.24 && absV < 0.18) {
+          const nextPunch = opponent.comboQueue.shift();
+          startFighterPunch(opponent, nextPunch);
+        } else {
+          opponent.comboQueue = [];
+          opponent.action = "idle";
+          opponent.actionTimer = 0;
+          opponent.actionDuration = 0;
+          opponent.attackCooldown =
+            preset.cooldownMin + Math.random() * (preset.cooldownMax - preset.cooldownMin);
+          opponent.aiState = Math.random() < 0.55 ? "retreat" : "circle";
+          opponent.aiTimer = 0.45 + Math.random() * 0.45;
+        }
+      }
+      return;
+    }
+
+    // Reactive blocking when player punches nearby
+    if (
+      isPunching() &&
+      dist < 0.24 &&
+      opponent.blockDuration <= 0 &&
+      Math.random() < preset.blockChance * dt * 8
+    ) {
+      opponent.blockDuration = 0.42 + Math.random() * 0.26;
+      opponent.aiState = "block";
+    }
+
+    // Decide tactical AI movement state
+    if (opponent.blockDuration > 0) {
+      opponent.aiState = "block";
+    } else if (opponent.aiTimer <= 0) {
+      if (dist > 0.26) {
+        opponent.aiState = "approach";
+        opponent.aiTimer = 0.4 + Math.random() * 0.4;
+      } else if (dist < 0.125) {
+        opponent.aiState = "retreat";
+        opponent.aiTimer = 0.35 + Math.random() * 0.25;
+      } else {
+        const roll = Math.random();
+        if (roll < 0.55) {
+          opponent.aiState = "circle";
+          opponent.strafeDir = Math.random() < 0.5 ? 1 : -1;
+          opponent.aiTimer = 0.5 + Math.random() * 0.55;
+        } else if (roll < 0.8) {
+          opponent.aiState = "approach";
+          opponent.aiTimer = 0.3 + Math.random() * 0.3;
+        } else {
+          opponent.aiState = "retreat";
+          opponent.aiTimer = 0.3 + Math.random() * 0.3;
+        }
+      }
+    }
+
+    // Launch varied attacks when in range and cooldown ready
+    if (
+      opponent.blockDuration <= 0 &&
+      opponent.attackCooldown <= 0 &&
+      absU >= 0.08 &&
+      absU <= 0.215 &&
+      absV <= 0.125
+    ) {
+      const combo = pickOpponentCombo();
+      const first = combo.shift();
+      opponent.comboQueue = combo;
+      startFighterPunch(opponent, first);
+      return;
+    }
+
+    // Execute AI movement vector
+    let moveX = 0;
+    let moveY = 0;
+
+    if (opponent.aiState === "approach") {
+      moveX = Math.sign(du);
+      moveY = absV > 0.04 ? Math.sign(dv) : 0;
+    } else if (opponent.aiState === "retreat") {
+      moveX = -Math.sign(du) * 0.9;
+      moveY = Math.sin(state.time * 2.2) * 0.5;
+    } else if (opponent.aiState === "circle") {
+      moveX = absU > 0.19 ? Math.sign(du) * 0.65 : absU < 0.13 ? -Math.sign(du) * 0.5 : 0;
+      moveY = opponent.strafeDir * 0.85;
+    } else if (opponent.aiState === "block") {
+      moveX = absU < 0.14 ? -Math.sign(du) * 0.25 : 0;
+      moveY = 0;
+    }
+
+    const isMoving = Math.abs(moveX) > 0.05 || Math.abs(moveY) > 0.05;
+    opponent.moving = isMoving;
+    opponent.blocking = opponent.aiState === "block";
+    opponent.action = opponent.blocking ? "block" : isMoving ? "walk" : "idle";
+
+    if (isMoving) {
+      const len = Math.hypot(moveX, moveY) || 1;
+      const slow = opponent.blocking ? 0.35 : 1;
+      opponent.u += (moveX / len) * opponent.speed * slow * dt;
+      opponent.v += (moveY / len) * opponent.speed * 1.1 * slow * dt;
+      opponent.bobPhase += dt * (opponent.blocking ? 6 : 11);
+    } else {
+      opponent.bobPhase += dt * 4;
+    }
+
+    // Clamp cleanly inside the ropes
+    opponent.u = Math.max(0.08, Math.min(0.92, opponent.u));
+    opponent.v = Math.max(0.1, Math.min(0.9, opponent.v));
+  }
+
   function update(dt) {
     state.time += dt;
     if (state.mode !== "paused") {
       updateFlashes(dt);
       updateDust(dt);
+      updateSparks(dt);
     }
     if (state.mode === "playing") {
       updatePlayer(dt);
+      updateOpponentAI(dt);
+      keepFightersSeparated();
+      updateFacing();
     }
   }
 
@@ -1318,15 +1710,31 @@
     ctx.restore();
   }
 
-  function drawPunchTrail(startX, startY, endX, endY, isHeavy, intensity) {
+  function drawPunchTrail(startX, startY, endX, endY, mode, intensity, palette) {
     ctx.save();
     ctx.globalAlpha = Math.max(0, intensity);
 
-    if (isHeavy) {
-      // Sweeping golden-crimson hook/cross arc
+    if (mode === "uppercut") {
+      // Surging vertical rising arc trail for uppercut
+      const ctrlX = startX + 26;
+      const ctrlY = (startY + endY) * 0.5 + 16;
+      ctx.strokeStyle = palette.trailHeavy;
+      ctx.lineWidth = 7.5;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(startX, startY);
+      ctx.quadraticCurveTo(ctrlX, ctrlY, endX, endY);
+      ctx.stroke();
+
+      ctx.strokeStyle = palette.trailAccent;
+      ctx.lineWidth = 13;
+      ctx.globalAlpha = intensity * 0.35;
+      ctx.stroke();
+    } else if (mode === "heavy") {
+      // Sweeping cross/hook arc
       const ctrlX = (startX + endX) * 0.5 + 8;
       const ctrlY = Math.min(startY, endY) - 18;
-      ctx.strokeStyle = "#fde047";
+      ctx.strokeStyle = palette.trailHeavy;
       ctx.lineWidth = 7;
       ctx.lineCap = "round";
       ctx.beginPath();
@@ -1334,7 +1742,7 @@
       ctx.quadraticCurveTo(ctrlX, ctrlY, endX, endY);
       ctx.stroke();
 
-      ctx.strokeStyle = "rgba(239, 68, 68, 0.7)";
+      ctx.strokeStyle = palette.trailAccent;
       ctx.lineWidth = 12;
       ctx.globalAlpha = intensity * 0.35;
       ctx.stroke();
@@ -1363,16 +1771,30 @@
     ctx.restore();
   }
 
-  function drawPlayerBoxer() {
-    const pos = ringToScreen(player.u, player.v);
-    const depthScale = 0.88 + player.v * 0.34;
-    const phase = player.bobPhase;
-    const progress = isPunching() && player.actionDuration > 0
-      ? Math.min(1, player.actionTimer / player.actionDuration)
-      : 0;
-    const ext = isPunching() ? getPunchExtension(progress) : 0;
+  function drawImpactSparks() {
+    for (const sp of impactSparks) {
+      const alpha = Math.max(0, sp.life / sp.maxLife);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = sp.color;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, sp.size * (0.4 + alpha * 0.7), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
 
-    // Pose variables driven by state: idle, walk, block, jab, cross, hook
+  function drawBoxer(fighter, palette) {
+    const pos = ringToScreen(fighter.u, fighter.v);
+    const depthScale = 0.88 + fighter.v * 0.34;
+    const phase = fighter.bobPhase;
+    const punching = isPunchAction(fighter.action);
+    const progress = punching && fighter.actionDuration > 0
+      ? Math.min(1, fighter.actionTimer / fighter.actionDuration)
+      : 0;
+    const ext = punching ? getPunchExtension(progress) : 0;
+
+    // Pose variables driven by fighter state
     let bodyBounce = Math.abs(Math.sin(phase)) * 3.2;
     let bodyCrouch = 0;
     let torsoLean = Math.sin(phase * 0.5) * 0.04;
@@ -1381,7 +1803,6 @@
     let stride = 0;
     let shiftX = 0;
 
-    // Rear arm (left arm in facing space) & lead arm (right arm in facing space)
     let rearShoulder = { x: -11, y: -56 };
     let rearElbow = { x: -6, y: -40 + Math.sin(phase) * 1.8 };
     let rearHand = { x: 8, y: -56 + Math.sin(phase + 0.5) * 2.2 };
@@ -1394,18 +1815,17 @@
     let leadAngle = -0.2;
     let leadGloveScale = 1;
 
-    if (player.action === "walk") {
+    if (fighter.action === "walk") {
       bodyBounce = Math.abs(Math.sin(phase)) * 5;
       torsoLean = 0.1;
       stride = Math.sin(phase) * 7.5;
-    } else if (player.action === "block") {
+    } else if (fighter.action === "block") {
       bodyBounce = Math.abs(Math.sin(phase)) * 1.1;
       bodyCrouch = 7;
       torsoLean = 0.14;
       headBobX = -1.5;
       headBobY = 4;
 
-      // Peek-a-boo tight high guard shielding chin & face
       rearElbow = { x: 4, y: -42 };
       rearHand = { x: 7, y: -62 };
       rearAngle = -1.2;
@@ -1414,25 +1834,34 @@
       leadAngle = -1.1;
       rearGloveScale = 1.08;
       leadGloveScale = 1.08;
-    } else if (player.action === "jab") {
+    } else if (fighter.action === "hit") {
+      const hitProg = Math.min(1, fighter.actionTimer / Math.max(0.01, fighter.actionDuration));
+      const snapBack = Math.sin(hitProg * Math.PI);
+      torsoLean = -0.26 * snapBack;
+      shiftX = -9 * snapBack;
+      headBobX = -5 * snapBack;
+      headBobY = -2 * snapBack;
+      rearElbow = { x: -10, y: -44 };
+      rearHand = { x: 2, y: -56 };
+      leadElbow = { x: 10, y: -45 };
+      leadHand = { x: 14, y: -52 };
+    } else if (fighter.action === "jab") {
       bodyBounce = 1;
       torsoLean = 0.08 + ext * 0.14;
       shiftX = ext * 8;
       headBobX = -ext * 2;
       stride = ext * 4;
 
-      // Rear hand stays pinned to chin defensively
       rearElbow = { x: -3, y: -42 };
       rearHand = { x: 5, y: -59 };
       rearAngle = -0.8;
 
-      // Lead hand snaps straight out fast
       leadShoulder = { x: 11 + ext * 4, y: -56 };
       leadElbow = { x: 15 + ext * 21, y: -47 - ext * 9 };
       leadHand = { x: 20 + ext * 44, y: -58 - ext * 2 };
       leadAngle = 0.02;
       leadGloveScale = 1 + Math.max(0, ext) * 0.16;
-    } else if (player.action === "cross") {
+    } else if (fighter.action === "cross") {
       bodyBounce = 0.5;
       bodyCrouch = Math.max(0, ext) * 3;
       torsoLean = 0.06 + ext * 0.24;
@@ -1440,18 +1869,16 @@
       headBobX = ext * 3;
       stride = ext * 7;
 
-      // Lead hand pulls back tight to guard chest/chin
       leadElbow = { x: 6, y: -41 };
       leadHand = { x: 8, y: -56 };
       leadAngle = -0.9;
 
-      // Rear power hand drives straight through
       rearShoulder = { x: -10 + ext * 14, y: -56 };
       rearElbow = { x: -2 + ext * 34, y: -45 - ext * 11 };
       rearHand = { x: 10 + ext * 54, y: -58 - ext * 1 };
       rearAngle = 0.04;
       rearGloveScale = 1 + Math.max(0, ext) * 0.24;
-    } else if (player.action === "hook") {
+    } else if (fighter.action === "hook") {
       bodyBounce = 0.5;
       bodyCrouch = 2 + Math.max(0, ext) * 4;
       torsoLean = 0.1 + ext * 0.22;
@@ -1459,117 +1886,130 @@
       headBobX = ext * 2.5;
       stride = ext * 6;
 
-      // Lead hand guards chin
       leadElbow = { x: 8, y: -41 };
       leadHand = { x: 6, y: -57 };
       leadAngle = -1.0;
 
-      // Wide sweeping right/rear hook arc
       const arcLift = Math.sin(Math.max(0, progress - 0.12) * Math.PI * 1.15) * 14;
       rearShoulder = { x: -10 + ext * 12, y: -56 };
       rearElbow = { x: -8 + ext * 28, y: -48 - arcLift * 0.9 };
       rearHand = { x: 6 + ext * 44, y: -62 - arcLift * 0.35 };
       rearAngle = -0.3 + ext * 0.4;
       rearGloveScale = 1 + Math.max(0, ext) * 0.28;
+    } else if (fighter.action === "uppercut") {
+      // Deep coiled dip followed by explosive rising chin-shot
+      const dip = progress < 0.2 ? progress / 0.2 : Math.max(0, 1 - (progress - 0.2) / 0.22);
+      bodyBounce = 0;
+      bodyCrouch = dip * 11 - Math.max(0, ext) * 6;
+      torsoLean = -0.05 + ext * 0.14;
+      shiftX = ext * 8;
+      stride = ext * 5;
+
+      leadElbow = { x: 6, y: -41 };
+      leadHand = { x: 8, y: -58 };
+      leadAngle = -1.0;
+
+      rearShoulder = { x: -6 + ext * 13, y: -54 };
+      rearElbow = { x: 4 + ext * 19, y: -32 - ext * 20 };
+      rearHand = { x: 14 + ext * 28, y: -36 - ext * 50 };
+      rearAngle = -1.25;
+      rearGloveScale = 1 + Math.max(0, ext) * 0.3;
     }
 
     ctx.save();
     ctx.translate(pos.x, pos.y);
 
-    // Contact shadow on ring canvas (scales slightly when bouncing)
+    // Contact shadow on ring canvas
     const shadowWidth = (22 + Math.max(0, ext) * 8) * depthScale;
     ctx.fillStyle = "rgba(15, 23, 42, 0.38)";
     ctx.beginPath();
     ctx.ellipse(shiftX * 0.45 * depthScale, 3, shadowWidth, 7.5 * depthScale, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Subtle glowing footwork ring under player for crisp figure-ground readability
-    if (player.action === "block") {
-      ctx.strokeStyle = "rgba(56, 189, 248, 0.55)";
+    // Subtle ground indicator ring during active block
+    if (fighter.action === "block") {
+      ctx.strokeStyle = palette.ringAccent;
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.ellipse(0, 3, 25 * depthScale, 9 * depthScale, 0, 0, Math.PI * 2);
       ctx.stroke();
     }
 
-    ctx.scale(player.facing * depthScale, depthScale);
+    ctx.scale(fighter.facing * depthScale, depthScale);
     ctx.translate(shiftX, -bodyBounce + bodyCrouch);
 
-    const skinMain = "#d89a66";
-    const skinShade = "#b97947";
-    const gloveMain = "#dc2626";
-    const gloveShade = "#881337";
-
-    // Draw back leg & boot
-    ctx.strokeStyle = skinShade;
+    // Back leg & boot
+    ctx.strokeStyle = palette.skinShade;
     ctx.lineWidth = 8.5;
     ctx.lineCap = "round";
     ctx.beginPath();
     ctx.moveTo(-7, -28);
-    ctx.lineTo(-10 - stride * 0.55, -14 + bodyCrouch * 0.2);
+    ctx.lineTo(-10 - stride * 0.55, -14 + Math.max(0, bodyCrouch) * 0.2);
     ctx.lineTo(-14 - stride * 0.8, -3);
     ctx.stroke();
 
-    // Back boot (high-top leather)
-    ctx.fillStyle = "#991b1b";
+    ctx.fillStyle = palette.bootDark;
     ctx.beginPath();
     ctx.roundRect(-19 - stride * 0.8, -11, 10, 9, 2.5);
     ctx.fill();
-    ctx.fillStyle = "#dc2626";
+    ctx.fillStyle = palette.bootMain;
     ctx.beginPath();
     ctx.ellipse(-12 - stride * 0.8, -1, 8.5, 4, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = "#f8fafc";
     ctx.fillRect(-19 - stride * 0.8, 1.5, 14, 2);
 
-    // Draw front leg & boot
-    ctx.strokeStyle = skinMain;
+    // Front leg & boot
+    ctx.strokeStyle = palette.skinMain;
     ctx.lineWidth = 9;
     ctx.beginPath();
     ctx.moveTo(7, -28);
-    ctx.lineTo(12 + stride * 0.55, -14 + bodyCrouch * 0.2);
+    ctx.lineTo(12 + stride * 0.55, -14 + Math.max(0, bodyCrouch) * 0.2);
     ctx.lineTo(13 + stride * 0.75, -3);
     ctx.stroke();
 
-    ctx.fillStyle = "#b91c1c";
+    ctx.fillStyle = palette.bootMain;
     ctx.beginPath();
     ctx.roundRect(8 + stride * 0.75, -11, 10, 9, 2.5);
     ctx.fill();
-    ctx.fillStyle = "#ef4444";
+    ctx.fillStyle = palette.bootHighlight;
     ctx.beginPath();
     ctx.ellipse(15 + stride * 0.75, -1, 9, 4.2, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = "#f8fafc";
     ctx.fillRect(7 + stride * 0.75, 1.5, 15, 2);
 
-    // Rotate upper body for torso lean & punch torque
+    // Upper body rotation
     ctx.save();
     ctx.translate(0, -30);
     ctx.rotate(torsoLean);
     ctx.translate(0, 30);
 
-    // Rear arm drawn behind torso during idle/walk/jab
-    if (player.action !== "cross" && player.action !== "hook" && player.action !== "block") {
-      drawArm(rearShoulder.x, rearShoulder.y, rearElbow.x, rearElbow.y, rearHand.x, rearHand.y, skinShade, "#e2e8f0");
-      drawBoxingGlove(rearHand.x, rearHand.y, 7.6 * rearGloveScale, rearAngle, "#b91c1c", "#7f1d1d", false);
+    const rearInFront =
+      fighter.action === "cross" ||
+      fighter.action === "hook" ||
+      fighter.action === "uppercut" ||
+      fighter.action === "block";
+
+    if (!rearInFront) {
+      drawArm(rearShoulder.x, rearShoulder.y, rearElbow.x, rearElbow.y, rearHand.x, rearHand.y, palette.skinShade, "#e2e8f0");
+      drawBoxingGlove(rearHand.x, rearHand.y, 7.6 * rearGloveScale, rearAngle, palette.gloveRear, palette.gloveShade, false);
     }
 
     // Championship boxing trunks
-    ctx.fillStyle = "#991b1b";
+    ctx.fillStyle = palette.trunkMain;
     ctx.beginPath();
     ctx.roundRect(-14, -38, 28, 17, 4);
     ctx.fill();
-    // Gold side stripe
-    ctx.fillStyle = "#fbbf24";
+    ctx.fillStyle = palette.trunkStripe;
     ctx.fillRect(9, -35, 4, 14);
-    // Satin waistband
-    ctx.fillStyle = "#f59e0b";
+    ctx.fillStyle = palette.waistMain;
     ctx.fillRect(-14, -39, 28, 5);
-    ctx.fillStyle = "#fef3c7";
+    ctx.fillStyle = palette.waistPatch;
     ctx.fillRect(-5, -38, 10, 3);
 
-    // Athletic V-tapered torso
-    ctx.fillStyle = skinMain;
+    // Athletic torso
+    ctx.fillStyle = palette.skinMain;
     ctx.beginPath();
     ctx.moveTo(-11, -38);
     ctx.lineTo(-15, -58);
@@ -1578,37 +2018,34 @@
     ctx.closePath();
     ctx.fill();
 
-    // Subtle muscle/core shading on torso
-    ctx.fillStyle = "rgba(120, 53, 15, 0.22)";
+    ctx.fillStyle = "rgba(30, 20, 10, 0.2)";
     ctx.beginPath();
     ctx.roundRect(-7, -53, 14, 12, 3);
     ctx.fill();
-    ctx.fillStyle = "rgba(255, 237, 213, 0.22)";
+    ctx.fillStyle = "rgba(255, 237, 213, 0.2)";
     ctx.beginPath();
     ctx.ellipse(5, -53, 6, 3.5, 0.2, 0, Math.PI * 2);
     ctx.fill();
 
     // Neck
-    ctx.fillStyle = skinShade;
+    ctx.fillStyle = palette.skinShade;
     ctx.fillRect(-4.5, -67, 9, 8);
 
     // Head
     ctx.save();
     ctx.translate(headBobX, headBobY - 73);
-    ctx.fillStyle = "#e0ac78";
+    ctx.fillStyle = palette.headSkin;
     ctx.beginPath();
     ctx.ellipse(0, 0, 9.2, 10.5, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Sculpted hair & championship headband
-    ctx.fillStyle = "#111827";
+    ctx.fillStyle = palette.hair;
     ctx.beginPath();
     ctx.arc(-1, -3.5, 9.2, Math.PI * 0.92, Math.PI * 2.08);
     ctx.fill();
-    ctx.fillStyle = "#fbbf24";
+    ctx.fillStyle = palette.band;
     ctx.fillRect(-8.8, -5.8, 17.8, 2.8);
 
-    // Focused eyes / brow
     ctx.fillStyle = "#1e293b";
     ctx.fillRect(2, -1.5, 4.5, 1.8);
     ctx.fillStyle = "#0f172a";
@@ -1617,30 +2054,32 @@
     ctx.fill();
     ctx.restore();
 
-    // Lead arm (always in front of torso)
-    drawArm(leadShoulder.x, leadShoulder.y, leadElbow.x, leadElbow.y, leadHand.x, leadHand.y, skinMain, "#f8fafc");
-    drawBoxingGlove(leadHand.x, leadHand.y, 7.8 * leadGloveScale, leadAngle, gloveMain, gloveShade, player.action === "jab" && ext > 0.5);
+    // Lead arm
+    drawArm(leadShoulder.x, leadShoulder.y, leadElbow.x, leadElbow.y, leadHand.x, leadHand.y, palette.skinMain, "#f8fafc");
+    drawBoxingGlove(leadHand.x, leadHand.y, 7.8 * leadGloveScale, leadAngle, palette.gloveMain, palette.gloveShade, fighter.action === "jab" && ext > 0.5);
 
-    // Rear arm drawn in front during block, cross, and hook for dramatic overlap
-    if (player.action === "cross" || player.action === "hook" || player.action === "block") {
-      drawArm(rearShoulder.x, rearShoulder.y, rearElbow.x, rearElbow.y, rearHand.x, rearHand.y, skinMain, "#f8fafc");
-      drawBoxingGlove(rearHand.x, rearHand.y, 8 * rearGloveScale, rearAngle, gloveMain, gloveShade, ext > 0.5 && isPunching());
+    // Rear arm drawn in front during block, cross, hook, uppercut
+    if (rearInFront) {
+      drawArm(rearShoulder.x, rearShoulder.y, rearElbow.x, rearElbow.y, rearHand.x, rearHand.y, palette.skinMain, "#f8fafc");
+      drawBoxingGlove(rearHand.x, rearHand.y, 8 * rearGloveScale, rearAngle, palette.gloveMain, palette.gloveShade, ext > 0.5 && punching);
     }
 
-    // Active punch speed trail during fast extension window
-    if (isPunching() && progress >= 0.16 && progress <= 0.58) {
+    // Active punch speed trail
+    if (punching && progress >= 0.16 && progress <= 0.58) {
       const trailAlpha = 1 - Math.abs(progress - 0.34) / 0.24;
-      if (player.action === "jab") {
-        drawPunchTrail(20, -58, leadHand.x - 4, leadHand.y, false, trailAlpha);
+      if (fighter.action === "jab") {
+        drawPunchTrail(20, -58, leadHand.x - 4, leadHand.y, "jab", trailAlpha, palette);
+      } else if (fighter.action === "uppercut") {
+        drawPunchTrail(12, -34, rearHand.x - 2, rearHand.y + 4, "uppercut", trailAlpha, palette);
       } else {
-        drawPunchTrail(8, -58, rearHand.x - 4, rearHand.y, true, trailAlpha);
+        drawPunchTrail(8, -58, rearHand.x - 4, rearHand.y, "heavy", trailAlpha, palette);
       }
     }
 
-    // Crisp defensive shimmer arc when actively blocking
-    if (player.action === "block") {
+    // Active block guard shimmer arc
+    if (fighter.action === "block") {
       ctx.save();
-      ctx.strokeStyle = "rgba(125, 211, 252, 0.72)";
+      ctx.strokeStyle = palette.ringAccent;
       ctx.lineWidth = 3;
       ctx.lineCap = "round";
       ctx.beginPath();
@@ -1655,8 +2094,8 @@
       ctx.restore();
     }
 
-    ctx.restore(); // End torso lean
-    ctx.restore(); // End player transform
+    ctx.restore();
+    ctx.restore();
   }
 
   function drawOverheadLightRig() {
@@ -1751,6 +2190,14 @@
   }
 
   function render() {
+    ctx.save();
+    if (screenShake > 0.2) {
+      ctx.translate(
+        (Math.random() - 0.5) * screenShake,
+        (Math.random() - 0.5) * screenShake * 0.7
+      );
+    }
+
     drawArenaShell();
     drawAudienceLayer("upper");
     drawLedRibbon();
@@ -1765,7 +2212,17 @@
     drawBackAndSideRopes();
 
     if (state.mode === "playing" || state.mode === "paused") {
-      drawPlayerBoxer();
+      // Depth-sort boxers by their ring depth (v) so the closer fighter renders in front
+      const fighters = [
+        { fighter: player, palette: PLAYER_PALETTE },
+        { fighter: opponent, palette: OPPONENT_PALETTE },
+      ].sort((a, b) => a.fighter.v - b.fighter.v);
+
+      for (const entry of fighters) {
+        drawBoxer(entry.fighter, entry.palette);
+      }
+
+      drawImpactSparks();
     }
 
     drawFrontRopesAndPosts();
@@ -1773,6 +2230,8 @@
     drawAtmosphericDust();
     drawRingsideDeskAndForegroundCrowd();
     drawArenaVignette();
+
+    ctx.restore();
   }
 
   function gameLoop(timestamp) {
