@@ -67,6 +67,7 @@
   const settingsBackBtn = document.getElementById("settingsBackBtn");
   const resumeBtn = document.getElementById("resumeBtn");
   const mainMenuBtn = document.getElementById("mainMenuBtn");
+  const nextLevelBtn = document.getElementById("nextLevelBtn");
   const rematchBtn = document.getElementById("rematchBtn");
   const resultLevelsBtn = document.getElementById("resultLevelsBtn");
   const resultMenuBtn = document.getElementById("resultMenuBtn");
@@ -1026,12 +1027,32 @@
 
     const grade = computePerformanceGrade(state.score, accuracy, defenseRate, won);
 
+    const LEVEL_ORDER = ["training", "standard", "challenge"];
+    const currentIdx = LEVEL_ORDER.indexOf(state.level);
+    const nextLevelId = currentIdx >= 0 && currentIdx < LEVEL_ORDER.length - 1
+      ? LEVEL_ORDER[currentIdx + 1]
+      : null;
+
     if (reason === "TIME") {
-      resultBadgeEl.textContent = isDraw ? "Split Draw" : won ? "Decision Victory" : "Decision Loss";
-      resultTitleEl.textContent = isDraw ? "DRAW!" : won ? "YOU WIN!" : "DEFEAT";
+      resultBadgeEl.textContent = isDraw
+        ? "Split Draw"
+        : won
+          ? "Level Completed • Decision"
+          : "Game Over • Decision";
+      resultTitleEl.textContent = isDraw ? "DRAW!" : won ? "LEVEL COMPLETED!" : "GAME OVER";
     } else {
-      resultBadgeEl.textContent = won ? "Knockout Victory" : "Knocked Out";
-      resultTitleEl.textContent = won ? "YOU WIN!" : "DEFEAT";
+      resultBadgeEl.textContent = won ? "Level Completed • Knockout" : "Game Over • Knocked Out";
+      resultTitleEl.textContent = won ? "LEVEL COMPLETED!" : "GAME OVER";
+    }
+
+    if (nextLevelBtn) {
+      const canAdvance = won && nextLevelId && isLevelUnlocked(nextLevelId);
+      nextLevelBtn.classList.toggle("hidden", !canAdvance);
+      if (canAdvance) {
+        nextLevelBtn.dataset.nextLevel = nextLevelId;
+        nextLevelBtn.textContent = `Next Level: ${LEVEL_CONFIGS[nextLevelId].label}`;
+      }
+      rematchBtn.classList.toggle("btn-primary", !canAdvance);
     }
     resultGradeEl.textContent = grade;
     resultGradeEl.className = `grade-badge grade-${grade.toLowerCase()}`;
@@ -3562,6 +3583,16 @@
       playClickSound();
       setMode("menu");
     });
+
+    if (nextLevelBtn) {
+      nextLevelBtn.addEventListener("click", () => {
+        const nextId = nextLevelBtn.dataset.nextLevel;
+        if (nextId && LEVEL_CONFIGS[nextId]) {
+          startMusic();
+          startGame(nextId);
+        }
+      });
+    }
 
     rematchBtn.addEventListener("click", () => {
       playBellSound();
