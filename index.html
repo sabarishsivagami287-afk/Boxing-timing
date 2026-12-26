@@ -50,12 +50,14 @@
               <span>Play</span>
             </button>
 
-            <button id="trainingBtn" class="menu-btn" type="button" title="Level 1: Easy training with static arena and unlimited practice">
-              <span>Level 1: Training</span>
-            </button>
-
-            <button id="challengeBtn" class="menu-btn" type="button" title="Level 2: Shifting stage, faster AI, 1:00 clock, tight timing">
-              <span>Level 2: Challenge</span>
+            <button id="levelsBtn" class="menu-btn" type="button" title="Choose a level">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+                <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+                <rect x="14" y="14" width="7" height="7" rx="1"></rect>
+                <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+              </svg>
+              <span>Select Level</span>
             </button>
 
             <button id="howToPlayBtn" class="menu-btn" type="button">
@@ -89,6 +91,16 @@
               <span id="menuSoundLabel">Sound: ON</span>
             </button>
           </nav>
+        </div>
+      </section>
+
+      <!-- Level Selection Modal -->
+      <section id="levelSelectOverlay" class="overlay panel-overlay hidden" aria-label="Level Selection">
+        <div class="panel-card level-select-card">
+          <span class="title-badge">Fight Card</span>
+          <h2>Select Level</h2>
+          <div id="levelGrid" class="level-grid"></div>
+          <button id="levelSelectBackBtn" class="menu-btn btn-primary btn-compact" type="button">Back to Menu</button>
         </div>
       </section>
 
@@ -167,6 +179,7 @@
           <div id="resultBreakdown" class="scorecard-grid"></div>
           <div class="pause-actions">
             <button id="rematchBtn" class="menu-btn btn-primary btn-compact" type="button">Rematch</button>
+            <button id="resultLevelsBtn" class="menu-btn btn-compact" type="button">Select Level</button>
             <button id="resultMenuBtn" class="menu-btn btn-compact" type="button">Main Menu</button>
           </div>
         </div>

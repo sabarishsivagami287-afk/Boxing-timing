@@ -40,6 +40,8 @@
 
   // Overlays
   const mainMenuEl = document.getElementById("mainMenu");
+  const levelSelectOverlayEl = document.getElementById("levelSelectOverlay");
+  const levelGridEl = document.getElementById("levelGrid");
   const howToPlayOverlayEl = document.getElementById("howToPlayOverlay");
   const settingsOverlayEl = document.getElementById("settingsOverlay");
   const pauseOverlayEl = document.getElementById("overlay");
@@ -53,8 +55,8 @@
 
   // Buttons
   const playBtn = document.getElementById("playBtn");
-  const trainingBtn = document.getElementById("trainingBtn");
-  const challengeBtn = document.getElementById("challengeBtn");
+  const levelsBtn = document.getElementById("levelsBtn");
+  const levelSelectBackBtn = document.getElementById("levelSelectBackBtn");
   const howToPlayBtn = document.getElementById("howToPlayBtn");
   const settingsBtn = document.getElementById("settingsBtn");
   const menuSoundBtn = document.getElementById("menuSoundBtn");
@@ -65,6 +67,7 @@
   const resumeBtn = document.getElementById("resumeBtn");
   const mainMenuBtn = document.getElementById("mainMenuBtn");
   const rematchBtn = document.getElementById("rematchBtn");
+  const resultLevelsBtn = document.getElementById("resultLevelsBtn");
   const resultMenuBtn = document.getElementById("resultMenuBtn");
 
   // Settings controls
@@ -79,6 +82,7 @@
     difficulty: "normal",
     effectsEnabled: true,
     bestScore: 0,
+    unlockedLevels: ["training", "standard"],
   };
 
   const settings = loadSettings();
@@ -897,6 +901,17 @@
       saveSettings();
     }
 
+    // Unlock Level 3: Challenge upon winning Level 2: Championship
+    if (won && state.level === "standard") {
+      if (!Array.isArray(settings.unlockedLevels)) {
+        settings.unlockedLevels = ["training", "standard"];
+      }
+      if (!settings.unlockedLevels.includes("challenge")) {
+        settings.unlockedLevels.push("challenge");
+        saveSettings();
+      }
+    }
+
     const grade = computePerformanceGrade(state.score, accuracy, defenseRate, won);
 
     if (reason === "TIME") {
@@ -975,6 +990,66 @@
     syncSoundUI();
   }
 
+  function isLevelUnlocked(levelId) {
+    const unlocked = Array.isArray(settings.unlockedLevels)
+      ? settings.unlockedLevels
+      : ["training", "standard"];
+    return unlocked.includes(levelId);
+  }
+
+  function renderLevelSelect() {
+    if (!levelGridEl) return;
+    const cards = [
+      {
+        id: "training",
+        num: "Level 1",
+        title: "Training",
+        meta: "Easy • Static Arena • ∞ Practice",
+        lockHint: "",
+      },
+      {
+        id: "standard",
+        num: "Level 2",
+        title: "Championship",
+        meta: "Normal • 1:30 Clock • Win to unlock Lvl 3",
+        lockHint: "",
+      },
+      {
+        id: "challenge",
+        num: "Level 3",
+        title: "Challenge",
+        meta: "Hard • Shifting Stage • 1:00 Clock",
+        lockHint: "Win Level 2 to Unlock",
+      },
+    ];
+
+    levelGridEl.innerHTML = "";
+    for (const card of cards) {
+      const unlocked = isLevelUnlocked(card.id);
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `level-card ${unlocked ? "unlocked" : "locked"}`;
+      btn.disabled = !unlocked;
+
+      const lockSvg = `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>`;
+      const statusHtml = unlocked
+        ? `<span class="level-status unlocked">Unlocked</span>`
+        : `<span class="level-status locked">${lockSvg} Locked</span>`;
+
+      btn.innerHTML = `
+        <span class="level-number">${card.num}</span>
+        <span class="level-title">${card.title}</span>
+        <span class="level-meta">${unlocked ? card.meta : card.lockHint}</span>
+        ${statusHtml}
+      `;
+
+      if (unlocked) {
+        btn.addEventListener("click", () => startGame(card.id));
+      }
+      levelGridEl.appendChild(btn);
+    }
+  }
+
   function updateHud() {
     scoreEl.textContent = String(state.score);
     updateTimerHud();
@@ -982,6 +1057,7 @@
     updateStanceHud();
     const labels = {
       menu: "Arena",
+      levels: "Levels",
       howtoplay: "Help",
       settings: "Settings",
       playing: "In Ring",
@@ -993,6 +1069,10 @@
 
   function updateOverlays() {
     mainMenuEl.classList.toggle("hidden", state.mode !== "menu");
+    if (levelSelectOverlayEl) {
+      levelSelectOverlayEl.classList.toggle("hidden", state.mode !== "levels");
+      if (state.mode === "levels") renderLevelSelect();
+    }
     howToPlayOverlayEl.classList.toggle("hidden", state.mode !== "howtoplay");
     settingsOverlayEl.classList.toggle("hidden", state.mode !== "settings");
     pauseOverlayEl.classList.toggle("hidden", state.mode !== "paused");
@@ -3289,12 +3369,21 @@
     });
 
     playBtn.addEventListener("click", () => startGame("standard"));
-    if (trainingBtn) {
-      trainingBtn.addEventListener("click", () => startGame("training"));
-    }
-    if (challengeBtn) {
-      challengeBtn.addEventListener("click", () => startGame("challenge"));
-    }
+
+    levelsBtn.addEventListener("click", () => {
+      playClickSound();
+      setMode("levels");
+    });
+
+    levelSelectBackBtn.addEventListener("click", () => {
+      playClickSound();
+      setMode("menu");
+    });
+
+    resultLevelsBtn.addEventListener("click", () => {
+      playClickSound();
+      setMode("levels");
+    });
 
     howToPlayBtn.addEventListener("click", () => {
       playClickSound();

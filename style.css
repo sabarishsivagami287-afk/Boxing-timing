@@ -544,6 +544,104 @@ input:focus-visible {
   color: #fbbf24;
 }
 
+/* Level Selection Screen */
+.level-select-card {
+  max-width: 560px;
+  gap: 16px;
+}
+
+.level-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+
+.level-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 16px 12px;
+  border-radius: 12px;
+  background: rgba(30, 41, 59, 0.72);
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  color: var(--text);
+  text-align: center;
+  cursor: pointer;
+  transition: transform 0.15s ease, border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
+}
+
+.level-card:hover:not(:disabled) {
+  transform: translateY(-3px);
+  border-color: var(--accent);
+  background: rgba(30, 41, 59, 0.96);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.4);
+}
+
+.level-card.locked,
+.level-card:disabled {
+  cursor: not-allowed;
+  opacity: 0.62;
+  background: rgba(15, 23, 42, 0.72);
+  border-color: rgba(148, 163, 184, 0.22);
+}
+
+.level-number {
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.level-card.locked .level-number {
+  color: var(--muted);
+}
+
+.level-title {
+  font-size: 1rem;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.level-meta {
+  font-size: 0.74rem;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.level-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.level-status.unlocked {
+  color: #d1fae5;
+  background: rgba(6, 78, 59, 0.8);
+  border: 1px solid rgba(52, 211, 153, 0.55);
+}
+
+.level-status.locked {
+  color: #cbd5e1;
+  background: rgba(30, 41, 59, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+}
+
+@media (max-width: 560px) {
+  .level-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .controls-hint {
   font-size: 0.85rem;
   color: var(--muted);
