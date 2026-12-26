@@ -33,6 +33,7 @@
   const canvas = document.getElementById("gameCanvas");
   const ctx = canvas.getContext("2d");
   const scoreEl = document.getElementById("score");
+  const levelEl = document.getElementById("level");
   const timerEl = document.getElementById("timer");
   const stanceEl = document.getElementById("stance");
   const fpsEl = document.getElementById("fps");
@@ -1168,6 +1169,11 @@
 
   function updateHud() {
     scoreEl.textContent = String(state.score);
+    if (levelEl) {
+      levelEl.textContent = state.mode === "playing" || state.mode === "paused" || state.mode === "gameover"
+        ? getLevel().label
+        : "Menu";
+    }
     updateTimerHud();
     fpsEl.textContent = String(state.fps);
     updateStanceHud();
@@ -2821,12 +2827,27 @@
     ctx.fillText(clockText, 0, 0.5);
     ctx.restore();
 
-    // Live multiplier & streak pill beneath timer clock when building momentum
+    // Current level badge tucked cleanly beneath the countdown clock
+    drawTimingBadge(
+      GAME_WIDTH / 2,
+      100,
+      level.label.toUpperCase(),
+      "rgba(9, 12, 20, 0.82)",
+      level.id === "training"
+        ? "rgba(52, 211, 153, 0.6)"
+        : level.id === "challenge"
+          ? "rgba(239, 68, 68, 0.7)"
+          : "rgba(251, 191, 36, 0.55)",
+      level.id === "training" ? "#a7f3d0" : level.id === "challenge" ? "#fecaca" : "#fef3c7",
+      1
+    );
+
+    // Live multiplier & streak pill beneath level badge when building momentum
     if (state.streak >= 2 && state.mode === "playing") {
       const mult = getScoreMultiplier();
       drawTimingBadge(
         GAME_WIDTH / 2,
-        104,
+        126,
         `${state.streak} STREAK  •  x${mult}`,
         mult >= 2 ? "rgba(120, 53, 15, 0.92)" : "rgba(6, 78, 59, 0.9)",
         mult >= 2 ? "#fbbf24" : "#34d399",
