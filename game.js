@@ -53,6 +53,8 @@
 
   // Buttons
   const playBtn = document.getElementById("playBtn");
+  const trainingBtn = document.getElementById("trainingBtn");
+  const challengeBtn = document.getElementById("challengeBtn");
   const howToPlayBtn = document.getElementById("howToPlayBtn");
   const settingsBtn = document.getElementById("settingsBtn");
   const menuSoundBtn = document.getElementById("menuSoundBtn");
@@ -372,6 +374,7 @@
     fps: 0,
     time: 0,
     winner: null,
+    level: "standard",
     matchTime: 0,
     timeRemaining: ROUND_DURATION,
     lastCountdownTick: ROUND_DURATION,
@@ -417,8 +420,63 @@
 
   // Health & timed blocking constants
   const MAX_HP = 100;
-  const TIMED_BLOCK_WINDOW = 0.42; // Seconds after pressing Space where block avoids 100% damage
-  const LATE_BLOCK_CHIP_RATIO = 0.35; // Holding Space too early leaks 35% chip damage
+  const TIMED_BLOCK_WINDOW = 0.42; // Default seconds after pressing Space where block avoids 100% damage
+  const LATE_BLOCK_CHIP_RATIO = 0.35; // Default holding Space too early leaks 35% chip damage
+
+  const LEVEL_CONFIGS = {
+    training: {
+      id: "training",
+      label: "Level 1: Training",
+      roundDuration: 0,
+      timed: false,
+      staticArena: true,
+      unlimitedPractice: true,
+      timedBlockWindow: 0.64,
+      chipRatio: 0.0,
+      counterWindow: 1.65,
+      punchSpeed: 0.78, // Slower, easier opponent attacks
+      aiSpeedMult: 0.55,
+      cooldownMin: 1.35,
+      cooldownMax: 2.1,
+      blockChance: 0.12,
+    },
+    standard: {
+      id: "standard",
+      label: "Championship",
+      roundDuration: ROUND_DURATION,
+      timed: true,
+      staticArena: true,
+      unlimitedPractice: false,
+      timedBlockWindow: TIMED_BLOCK_WINDOW,
+      chipRatio: LATE_BLOCK_CHIP_RATIO,
+      counterWindow: 1.35,
+      punchSpeed: 1.0,
+      aiSpeedMult: 1.0,
+      cooldownMin: null,
+      cooldownMax: null,
+      blockChance: null,
+    },
+    challenge: {
+      id: "challenge",
+      label: "Level 2: Challenge",
+      roundDuration: 60,
+      timed: true,
+      staticArena: false, // Shifting stage geometry enabled
+      unlimitedPractice: false,
+      timedBlockWindow: 0.26, // Tighter timing requirement
+      chipRatio: 0.5,
+      counterWindow: 0.85,
+      punchSpeed: 1.28, // Faster opponent attacks
+      aiSpeedMult: 1.25,
+      cooldownMin: 0.28,
+      cooldownMax: 0.65,
+      blockChance: 0.5,
+    },
+  };
+
+  function getLevel() {
+    return LEVEL_CONFIGS[state.level] || LEVEL_CONFIGS.standard;
+  }
 
   const PUNCH_DAMAGE = {
     jab: 9,
@@ -614,10 +672,14 @@
     fighter.blocking = false;
     fighter.action = type;
     fighter.actionTimer = 0;
-    // Counterpunches snap out faster for crisp responsive feel
+    // Counterpunches snap out faster; AI punch speed scales with current level
+    const level = getLevel();
+    const baseDuration = PUNCH_DURATIONS[type];
     fighter.actionDuration = isPlayerCounter
-      ? PUNCH_DURATIONS[type] * 0.8
-      : PUNCH_DURATIONS[type];
+      ? baseDuration * 0.8
+      : fighter.name === "opponent"
+        ? baseDuration / level.punchSpeed
+        : baseDuration;
     fighter.hitRegistered = false;
     fighter.isCounterAttack = isPlayerCounter;
 
@@ -707,7 +769,8 @@
     updateOverlays();
   }
 
-  function startGame() {
+  function startGame(levelId = "standard") {
+    state.level = LEVEL_CONFIGS[levelId] ? levelId : "standard";
     playBellSound();
     resetPlayerPosition();
     state.score = 0;
@@ -752,10 +815,11 @@
     opponent.counterReason = "";
     opponent.strafeDir = Math.random() < 0.5 ? 1 : -1;
 
+    const level = getLevel();
     state.winner = null;
     state.matchTime = 0;
-    state.timeRemaining = ROUND_DURATION;
-    state.lastCountdownTick = ROUND_DURATION;
+    state.timeRemaining = level.timed ? level.roundDuration : 0;
+    state.lastCountdownTick = level.timed ? level.roundDuration : 0;
     state.endReason = "KO";
     state.streak = 0;
     state.maxStreak = 0;
@@ -795,7 +859,7 @@
 
   function updateTimerHud() {
     if (timerEl) {
-      timerEl.textContent = formatTime(state.timeRemaining);
+      timerEl.textContent = getLevel().timed ? formatTime(state.timeRemaining) : "∞";
     }
   }
 
@@ -1088,8 +1152,9 @@
       // Counterattacks ALWAYS break through opponent guard
       if (defender.action === "block" && !isCounterAttempt) {
         if (defender.name === "player") {
+          const level = getLevel();
           const heldFor = state.time - player.blockStartedAt;
-          const isTimedBlock = heldFor <= TIMED_BLOCK_WINDOW;
+          const isTimedBlock = heldFor <= level.timedBlockWindow;
 
           if (isTimedBlock) {
             // Timed correctly: 0 HEALTH LOST + streak boost + big counter opportunity!
@@ -1101,12 +1166,12 @@
             spawnShockwave(midU, midV, 62, "#34d399", 54);
             defender.u = Math.max(0.08, Math.min(0.92, defender.u + attacker.facing * 0.01));
             screenShake = Math.max(screenShake, 3.8);
-            openCounterWindow(opponent, 1.35, "PERFECT");
+            openCounterWindow(opponent, level.counterWindow, "PERFECT");
             const multTag = mult > 1 ? ` x${mult}` : "";
             spawnCallout(player.u, player.v, 100, `BLOCK! +${earned}${multTag}`, "#34d399", 1.16);
           } else {
-            // Holding Space too early: guard leaks chip damage, smaller score award
-            const chipDmg = Math.max(2, Math.round(baseDmg * LATE_BLOCK_CHIP_RATIO));
+            // Holding Space too early: guard leaks chip damage (0 in training mode)
+            const chipDmg = level.chipRatio <= 0 ? 0 : Math.max(2, Math.round(baseDmg * level.chipRatio));
             player.hp = Math.max(0, player.hp - chipDmg);
             state.lateBlocks += 1;
             awardPoints(15, "block");
@@ -1114,13 +1179,18 @@
             spawnImpactSparks(midU, midV, 62, "#fbbf24", 9);
             defender.u = Math.max(0.08, Math.min(0.92, defender.u + attacker.facing * (heavy ? 0.02 : 0.012)));
             screenShake = Math.max(screenShake, heavy ? 4.2 : 2.4);
-            damageFlash = Math.max(damageFlash, 0.25);
-            openCounterWindow(opponent, 0.72, "BLOCKED");
-            spawnCallout(player.u, player.v, 98, `LATE -${chipDmg} HP`, "#fbbf24", 0.96);
+            if (chipDmg > 0) damageFlash = Math.max(damageFlash, 0.25);
+            openCounterWindow(opponent, level.counterWindow * 0.65, "BLOCKED");
+            spawnCallout(player.u, player.v, 98, chipDmg > 0 ? `LATE -${chipDmg} HP` : "BLOCKED!", "#fbbf24", 0.96);
 
             if (player.hp <= 0) {
-              triggerKnockout("opponent");
-              return;
+              if (level.unlimitedPractice) {
+                player.hp = MAX_HP;
+                spawnCallout(player.u, player.v, 118, "PRACTICE HP FULL", "#34d399", 1.0);
+              } else {
+                triggerKnockout("opponent");
+                return;
+              }
             }
           }
 
@@ -1196,7 +1266,12 @@
           }
 
           if (opponent.hp <= 0) {
-            triggerKnockout("player");
+            if (getLevel().unlimitedPractice) {
+              opponent.hp = MAX_HP;
+              spawnCallout(opponent.u, opponent.v, 118, "PRACTICE HP FULL", "#38bdf8", 1.0);
+            } else {
+              triggerKnockout("player");
+            }
           }
         } else {
           // Player took an unblocked hit — resets momentum streak!
@@ -1206,7 +1281,12 @@
           spawnCallout(player.u, player.v, 96, `-${dmg} HP`, "#f87171", heavy ? 1.1 : 0.95);
 
           if (player.hp <= 0) {
-            triggerKnockout("opponent");
+            if (getLevel().unlimitedPractice) {
+              player.hp = MAX_HP;
+              spawnCallout(player.u, player.v, 118, "PRACTICE HP FULL", "#34d399", 1.0);
+            } else {
+              triggerKnockout("opponent");
+            }
           }
         }
       }
@@ -1304,7 +1384,19 @@
   }
 
   function pickOpponentCombo() {
+    const level = getLevel();
     const roll = Math.random();
+    if (level.id === "training") {
+      // Basic, readable attacks for easy training
+      return roll < 0.72 ? ["jab"] : ["cross"];
+    }
+    if (level.id === "challenge") {
+      // Aggressive, faster combinations
+      if (roll < 0.25) return ["jab", "cross", "hook"];
+      if (roll < 0.52) return ["jab", "uppercut"];
+      if (roll < 0.76) return ["cross", "hook", "uppercut"];
+      return ["hook", "cross"];
+    }
     if (roll < 0.28) return ["jab", "cross"];
     if (roll < 0.5) return ["jab", "jab", "hook"];
     if (roll < 0.72) return ["cross", "uppercut"];
@@ -1313,7 +1405,14 @@
   }
 
   function updateOpponentAI(dt) {
-    const preset = AI_PRESETS[settings.difficulty] || AI_PRESETS.normal;
+    const level = getLevel();
+    const basePreset = AI_PRESETS[settings.difficulty] || AI_PRESETS.normal;
+    const preset = {
+      speedFactor: basePreset.speedFactor * level.aiSpeedMult,
+      cooldownMin: level.cooldownMin !== null ? level.cooldownMin : basePreset.cooldownMin,
+      cooldownMax: level.cooldownMax !== null ? level.cooldownMax : basePreset.cooldownMax,
+      blockChance: level.blockChance !== null ? level.blockChance : basePreset.blockChance,
+    };
     opponent.speed = (SPEED_PRESETS[settings.difficulty] || SPEED_PRESETS.normal) * preset.speedFactor;
 
     const du = player.u - opponent.u;
@@ -1490,25 +1589,28 @@
         return;
       }
       state.matchTime += dt;
-      state.timeRemaining = Math.max(0, ROUND_DURATION - state.matchTime);
-      updateTimerHud();
+      const level = getLevel();
+      if (level.timed) {
+        state.timeRemaining = Math.max(0, level.roundDuration - state.matchTime);
+        updateTimerHud();
 
-      // Subtle final-countdown tick sound on the last 5 seconds
-      const secLeft = Math.ceil(state.timeRemaining);
-      if (secLeft < state.lastCountdownTick && secLeft <= 5 && secLeft >= 1) {
-        playTone(880, 0.06, "triangle", 0.14);
-      }
-      state.lastCountdownTick = secLeft;
-
-      if (state.timeRemaining <= 0) {
-        if (player.hp > opponent.hp) {
-          triggerKnockout("player", "TIME");
-        } else if (opponent.hp > player.hp) {
-          triggerKnockout("opponent", "TIME");
-        } else {
-          triggerKnockout("draw", "TIME");
+        // Subtle final-countdown tick sound on the last 5 seconds
+        const secLeft = Math.ceil(state.timeRemaining);
+        if (secLeft < state.lastCountdownTick && secLeft <= 5 && secLeft >= 1) {
+          playTone(880, 0.06, "triangle", 0.14);
         }
-        return;
+        state.lastCountdownTick = secLeft;
+
+        if (state.timeRemaining <= 0) {
+          if (player.hp > opponent.hp) {
+            triggerKnockout("player", "TIME");
+          } else if (opponent.hp > player.hp) {
+            triggerKnockout("opponent", "TIME");
+          } else {
+            triggerKnockout("draw", "TIME");
+          }
+          return;
+        }
       }
 
       updatePlayer(dt);
@@ -2494,25 +2596,26 @@
     ctx.restore();
 
     // Countdown timer clock badge centered beneath VS medallion
+    const level = getLevel();
     const secs = Math.ceil(state.timeRemaining);
-    const isUrgent = secs <= 10 && secs > 0;
-    const isWarning = secs <= 20 && secs > 10;
-    const clockText = formatTime(state.timeRemaining);
+    const isUrgent = level.timed && secs <= 10 && secs > 0;
+    const isWarning = level.timed && secs <= 20 && secs > 10;
+    const clockText = level.timed ? formatTime(state.timeRemaining) : "∞ TRAIN";
     const clockPulse = isUrgent && state.mode === "playing" ? 1 + Math.sin(state.time * 16) * 0.06 : 1;
 
     ctx.save();
     ctx.translate(GAME_WIDTH / 2, 74);
     ctx.scale(clockPulse, clockPulse);
     ctx.fillStyle = isUrgent ? "rgba(127, 29, 29, 0.94)" : "rgba(9, 12, 20, 0.92)";
-    ctx.strokeStyle = isUrgent ? "#ef4444" : isWarning ? "#fbbf24" : "rgba(251, 191, 36, 0.72)";
+    ctx.strokeStyle = isUrgent ? "#ef4444" : isWarning ? "#fbbf24" : !level.timed ? "#34d399" : "rgba(251, 191, 36, 0.72)";
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.roundRect(-42, -14, 84, 28, 999);
+    ctx.roundRect(-44, -14, 88, 28, 999);
     ctx.fill();
     ctx.stroke();
 
-    ctx.font = "900 15px ui-monospace, SFMono-Regular, Menlo, monospace";
-    ctx.fillStyle = isUrgent ? "#fecaca" : isWarning ? "#fde047" : "#f8fafc";
+    ctx.font = "900 13px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.fillStyle = isUrgent ? "#fecaca" : isWarning ? "#fde047" : !level.timed ? "#a7f3d0" : "#f8fafc";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(clockText, 0, 0.5);
@@ -3088,6 +3191,17 @@
       );
     }
 
+    // Shifting stage geometry transform in Level 2: Challenge mode
+    const level = getLevel();
+    if (!level.staticArena && state.mode === "playing") {
+      const swayX = Math.sin(state.time * 0.9) * 14;
+      const swayY = Math.cos(state.time * 0.65) * 6;
+      const tilt = Math.sin(state.time * 0.55) * 0.016;
+      ctx.translate(GAME_WIDTH / 2 + swayX, GAME_HEIGHT / 2 + swayY);
+      ctx.rotate(tilt);
+      ctx.translate(-GAME_WIDTH / 2, -GAME_HEIGHT / 2);
+    }
+
     drawArenaShell();
     drawAudienceLayer("upper");
     drawLedRibbon();
@@ -3174,7 +3288,13 @@
       if (state.mode === "playing") event.preventDefault();
     });
 
-    playBtn.addEventListener("click", startGame);
+    playBtn.addEventListener("click", () => startGame("standard"));
+    if (trainingBtn) {
+      trainingBtn.addEventListener("click", () => startGame("training"));
+    }
+    if (challengeBtn) {
+      challengeBtn.addEventListener("click", () => startGame("challenge"));
+    }
 
     howToPlayBtn.addEventListener("click", () => {
       playClickSound();
