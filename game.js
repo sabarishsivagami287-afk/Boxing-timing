@@ -160,8 +160,119 @@
     noise.start(now);
   }
 
-  function playBlockSound() {
-    playTone(170, 0.07, "sine", 0.14);
+  // Procedural Web Audio looping background music (no external files needed)
+  let musicTimerId = null;
+  let musicStep = 0;
+
+  function playMusicKick(context, vol) {
+    const now = context.currentTime;
+    const osc = context.createOscillator();
+    const gain = context.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(125, now);
+    osc.frequency.exponentialRampToValueAtTime(38, now + 0.14);
+    gain.gain.setValueAtTime(vol * 0.24, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    osc.connect(gain);
+    gain.connect(context.destination);
+    osc.start(now);
+    osc.stop(now + 0.19);
+  }
+
+  function playMusicHat(context, vol) {
+    const now = context.currentTime;
+    const bufferSize = Math.floor(context.sampleRate * 0.045);
+    const buffer = context.createBuffer(1, bufferSize, context.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i += 1) {
+      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / bufferSize, 2);
+    }
+    const noise = context.createBufferSource();
+    noise.buffer = buffer;
+    const hp = context.createBiquadFilter();
+    hp.type = "highpass";
+    hp.frequency.value = 6500;
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(vol * 0.06, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+    noise.connect(hp);
+    hp.connect(gain);
+    gain.connect(context.destination);
+    noise.start(now);
+  }
+
+  function playMusicBass(context, freq, vol, duration = 0.22) {
+    const now = context.currentTime;
+    const osc = context.createOscillator();
+    const filter = context.createBiquadFilter();
+    const gain = context.createGain();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(freq, now);
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(340, now);
+    filter.frequency.exponentialRampToValueAtTime(140, now + duration);
+    gain.gain.setValueAtTime(vol * 0.09, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(context.destination);
+    osc.start(now);
+    osc.stop(now + duration + 0.02);
+  }
+
+  function playMusicStep() {
+    if (!settings.soundEnabled || settings.volume <= 0) return;
+    if (state.mode === "paused") return;
+    const context = ensureAudioContext();
+    if (!context || context.state !== "running") return;
+
+    const isFight = state.mode === "playing";
+    const vol = (settings.volume / 100) * (isFight ? 0.52 : 0.24);
+    const step = musicStep % 16;
+
+    // Driving boxing arena beat pattern
+    if (step % 4 === 0 || (isFight && step === 14)) {
+      playMusicKick(context, vol);
+    }
+    if (step % 2 === 1 && isFight) {
+      playMusicHat(context, vol);
+    }
+
+    // Minor key championship bass riff (A1, A1, C2, D2, A1, G1, F1, E1)
+    const bassLine = [55, 55, 65.4, 73.4, 55, 49, 43.65, 41.2];
+    if (step % 2 === 0) {
+      playMusicBass(context, bassLine[(step / 2) % bassLine.length], vol, isFight ? 0.21 : 0.34);
+    }
+
+    musicStep += 1;
+  }
+
+  function startMusic() {
+    if (musicTimerId !== null) return;
+    if (!settings.soundEnabled || settings.volume <= 0) return;
+    ensureAudioContext();
+    musicTimerId = setInterval(playMusicStep, 230); // ~130 BPM eighth-note arena pulse
+  }
+
+  function stopMusic() {
+    if (musicTimerId !== null) {
+      clearInterval(musicTimerId);
+      musicTimerId = null;
+    }
+  }
+
+  function playBlockSound(isTimed = false) {
+    playTone(isTimed ? 240 : 170, 0.08, "sine", isTimed ? 0.16 : 0.14);
+    if (isTimed) {
+      // Crisp bright guard-parry chime for a perfectly timed block
+      playTone(880, 0.14, "triangle", 0.12);
+    }
+  }
+
+  function playCounterSound() {
+    playHitSound(true);
+    playTone(523.25, 0.11, "triangle", 0.14);
+    setTimeout(() => playTone(783.99, 0.16, "sine", 0.14), 55);
   }
 
   function playHitSound(heavy = false) {
@@ -963,7 +1074,12 @@
     settings.soundEnabled = !settings.soundEnabled;
     saveSettings();
     syncSoundUI();
-    if (settings.soundEnabled) playClickSound();
+    if (settings.soundEnabled) {
+      playClickSound();
+      startMusic();
+    } else {
+      stopMusic();
+    }
   }
 
   function syncSoundUI() {
@@ -1241,7 +1357,7 @@
             state.perfectBlocks += 1;
             incrementStreak();
             const { earned, mult } = awardPoints(50, "block");
-            playBlockSound();
+            playBlockSound(true);
             spawnImpactSparks(midU, midV, 62, "#34d399", 15);
             spawnShockwave(midU, midV, 62, "#34d399", 54);
             defender.u = Math.max(0.08, Math.min(0.92, defender.u + attacker.facing * 0.01));
@@ -1305,7 +1421,11 @@
             : baseDmg;
 
         defender.hp = Math.max(0, defender.hp - dmg);
-        playHitSound(heavy || isCounter);
+        if (isCounter) {
+          playCounterSound();
+        } else {
+          playHitSound(heavy);
+        }
         spawnImpactSparks(
           midU,
           midV,
@@ -3368,9 +3488,13 @@
       if (state.mode === "playing") event.preventDefault();
     });
 
-    playBtn.addEventListener("click", () => startGame("standard"));
+    playBtn.addEventListener("click", () => {
+      startMusic();
+      startGame("standard");
+    });
 
     levelsBtn.addEventListener("click", () => {
+      startMusic();
       playClickSound();
       setMode("levels");
     });
