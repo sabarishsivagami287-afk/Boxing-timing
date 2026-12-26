@@ -731,6 +731,10 @@
   }
 
   function spawnImpactSparks(u, v, heightOffset, color, count = 8) {
+    // Cap active particles for consistent frame rate
+    if (impactSparks.length > 90) {
+      impactSparks.splice(0, impactSparks.length - 90);
+    }
     const pos = ringToScreen(u, v);
     const baseY = pos.y - heightOffset;
     for (let i = 0; i < count; i += 1) {
@@ -870,9 +874,13 @@
   }
 
   function setupCanvas() {
-    const dpr = Math.max(1, window.devicePixelRatio || 1);
-    canvas.width = GAME_WIDTH * dpr;
-    canvas.height = GAME_HEIGHT * dpr;
+    const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+    const targetW = Math.round(GAME_WIDTH * dpr);
+    const targetH = Math.round(GAME_HEIGHT * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
@@ -1521,15 +1529,18 @@
   }
 
   function keepFightersSeparated() {
-    const minU = 0.085;
-    const minV = 0.08;
+    const minDist = 0.095;
     const du = opponent.u - player.u;
     const dv = opponent.v - player.v;
-    if (Math.abs(du) < minU && Math.abs(dv) < minV) {
-      const pushDir = du >= 0 ? 1 : -1;
-      const overlap = (minU - Math.abs(du)) * 0.5;
-      player.u = Math.max(0.08, Math.min(0.92, player.u - pushDir * overlap));
-      opponent.u = Math.max(0.08, Math.min(0.92, opponent.u + pushDir * overlap));
+    const dist = Math.hypot(du, dv);
+    if (dist < minDist) {
+      const nx = dist > 0.001 ? du / dist : 1;
+      const ny = dist > 0.001 ? dv / dist : 0;
+      const push = (minDist - dist) * 0.52;
+      player.u = Math.max(0.08, Math.min(0.92, player.u - nx * push));
+      player.v = Math.max(0.1, Math.min(0.9, player.v - ny * push * 0.7));
+      opponent.u = Math.max(0.08, Math.min(0.92, opponent.u + nx * push));
+      opponent.v = Math.max(0.1, Math.min(0.9, opponent.v + ny * push * 0.7));
     }
   }
 
